@@ -100,6 +100,18 @@ class JwtSecurityTest {
     .contentType("application/json").content(body)).andExpect(status().isOk());
   verify(plans).patch(ID, 1L, JsonMapper.builder().build().readTree(body));
  }
+ @Test void onlyCoachesCanRecommendPlans() throws Exception {
+  String path = "/api/v1/coaches/me/plans/2/recommendation";
+  mvc.perform(put(path)).andExpect(status().isUnauthorized());
+  mvc.perform(put(path).header("Authorization", "Bearer " + good("ATHLETE")))
+    .andExpect(status().isForbidden());
+  verifyNoInteractions(plans);
+
+  users.findById(ID).orElseThrow().setRole(Role.COACH);
+  mvc.perform(put(path).header("Authorization", "Bearer " + good("COACH")).header("X-User-Id", "42"))
+    .andExpect(status().isOk());
+  verify(plans).recommend(ID, 2L);
+ }
  @Test void onlyCoachesCanArchiveOrRestorePlansAndAdminStatusRouteIsDenied() throws Exception {
   String coachPath = "/api/v1/coaches/me/plans/1";
 

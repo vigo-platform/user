@@ -7,6 +7,7 @@ import ir.vigoapp.user.dto.plan.PlanValidationIssue;
 import ir.vigoapp.user.service.plan.CoachPlanManagementService;
 import ir.vigoapp.user.service.plan.validation.PlanValidationException;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.constraints.Positive;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -62,6 +63,14 @@ public class CoachPlanManagementController {
         long coachId = id(a);
         logWriteRequest("patch", "PATCH", coachId, plan_id);
         return Envelope.ok(service.patch(coachId, plan_id, body));
+    }
+
+    @PutMapping("/{plan_id}/recommendation")
+    public Envelope<?> recommend(Authentication a, @PathVariable @Positive Long plan_id) {
+        long coachId = id(a);
+        logWriteRequest("recommend", "PUT", coachId, plan_id);
+        service.recommend(coachId, plan_id);
+        return Envelope.ok(null);
     }
 
     @DeleteMapping("/{plan_id}")

@@ -98,6 +98,30 @@ public class CoachPlanManagementService {
         });
     }
 
+    public void recommend(long coachId, Long planId) {
+        write("recommend", coachId, planId, outcome -> {
+            // Serialize recommendation changes for this coach before locking individual plans.
+            coaches.lockForPlanRecommendation(coachId).orElseThrow(ApiException::forbidden);
+            var plan = lockEditablePlan(coachId, planId);
+            if (plan.isRecommended()) {
+                outcome.saved(plan, Map.of());
+                return null;
+            }
+
+            var now = Instant.now();
+            plans.findByCoachIdAndRecommendedTrue(coachId).ifPresent(previous -> {
+                previous.setRecommended(false);
+                previous.setUpdatedAt(now);
+                plans.flush(); // Free the unique recommendation slot before setting its replacement.
+            });
+            plan.setRecommended(true);
+            plan.setUpdatedAt(now);
+            plans.flush();
+            outcome.saved(plan, Map.of("is_recommended", true));
+            return null;
+        });
+    }
+
     private void persist(CoachPlan plan, PlanSubmissionValidator.Submission submission) {
         var request = submission.request();
         plan.setTitle(request.title());

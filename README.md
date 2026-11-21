@@ -325,6 +325,7 @@ Auth must use contract 3.1.0 numeric subjects, production mTLS, and user status/
 | GET /api/v1/coaches/me/plan/form-options | COACH, returns active `includeOptions`, full `generalFields`, and `features` with only `id`, `code`, and `label` |
 | GET /api/v1/coaches/me/plan/form-options/features/{id} | COACH, returns the active feature and all its active field definitions in `fields` |
 | PATCH /api/v1/coaches/me/plans/{plan_id} | Owner COACH, partial update |
+| PUT /api/v1/coaches/me/plans/{plan_id}/recommendation | Owner COACH, marks an active, unarchived plan as the only recommendation |
 | DELETE /api/v1/coaches/me/plans/{plan_id} | Owner COACH, archives the plan |
 | POST /api/v1/coaches/me/plans/{plan_id}/unarchive | Owner COACH, restores the plan |
 

@@ -62,6 +62,9 @@ public interface CoachPlanRepository extends JpaRepository<CoachPlan,Long> {
   """, nativeQuery=true)
  List<ActivePlanPrice> findCheapestActivePrices(@Param("coachIds") Collection<Long> coachIds);
 
+ @Lock(LockModeType.PESSIMISTIC_WRITE)
+ Optional<CoachPlan> findByCoachIdAndRecommendedTrue(long coachId);
+
  @Lock(LockModeType.PESSIMISTIC_WRITE) @Query("select p from CoachPlan p where p.id=:id")
  Optional<CoachPlan> lock(@Param("id") Long id);
 }

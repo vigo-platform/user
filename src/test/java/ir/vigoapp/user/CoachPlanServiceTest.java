@@ -165,6 +165,41 @@ class CoachPlanServiceTest {
     }
 
     @Test
+    void recommendationReplacesTheOldPlanAndIsVisibleInPublicReads() throws Exception {
+        long previous = service.create(coachA, plan("Previous plan", 100000, "WORKOUT")).planId();
+        long next = service.create(coachA, plan("Next plan", 120000, "WORKOUT")).planId();
+        long other = service.create(coachB, plan("Other coach", 130000, "WORKOUT")).planId();
+        service.recommend(coachB, other);
+
+        var factory = new JpaRepositoryFactory(em);
+        var repository = factory.getRepository(CoachPlanRepository.class);
+        var publicPlans = new ir.vigoapp.user.service.plan.PublicCoachPlanService(repository, selections,
+                new ir.vigoapp.user.service.plan.CoachPlanContentReader(
+                        factory.getRepository(CoachPlanIncludeRepository.class), selections));
+        var mvc = MockMvcBuilders.standaloneSetup(new CoachPlanManagementController(service),
+                new ir.vigoapp.user.api.plan.PublicCoachPlanController(publicPlans))
+                .setControllerAdvice(new Errors()).build();
+        var coach = new TestingAuthenticationToken(Long.toString(coachA), null, "ROLE_COACH");
+        String path = "/api/v1/coaches/me/plans/{plan_id}/recommendation";
+
+        mvc.perform(put(path, previous).principal(coach)).andExpect(status().isOk());
+        mvc.perform(put(path, next).principal(coach)).andExpect(status().isOk());
+        mvc.perform(put(path, next).principal(coach)).andExpect(status().isOk());
+        mvc.perform(put(path, other).principal(coach)).andExpect(status().isForbidden());
+
+        String detail = "/api/v1/coaches/{coach_id}/plan/{plan_id}";
+        mvc.perform(get(detail, coachA, previous)).andExpect(jsonPath("$.data.is_recommended").value(false));
+        mvc.perform(get(detail, coachA, next)).andExpect(jsonPath("$.data.is_recommended").value(true));
+        mvc.perform(get(detail, coachB, other)).andExpect(jsonPath("$.data.is_recommended").value(true));
+        assertThat(publicPlans.summariesForPublicCoach(coachA)).filteredOn(p -> p.isRecommended())
+                .extracting(p -> p.id()).containsExactly(next);
+
+        service.archive(coachA, previous);
+        mvc.perform(put(path, previous).principal(coach)).andExpect(status().isConflict());
+        mvc.perform(get(detail, coachA, next)).andExpect(jsonPath("$.data.is_recommended").value(true));
+    }
+
+    @Test
     void requiresLevelAndValidatesItsOptions() {
         var generalFields = formOptions().generalFields();
         var level = generalFields.stream().filter(field -> field.code().equals("PLAN_LEVEL"))
