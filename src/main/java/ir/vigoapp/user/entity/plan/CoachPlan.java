@@ -62,6 +62,10 @@ public class CoachPlan {
     @Column(name = "duration_days", nullable = false)
     private int durationDays;
 
+    /** Optional private Storage reference for the plan document. */
+    @Column(name = "file_id")
+    private java.util.UUID fileId;
+
     @Column(name = "first_delivery_days")
     private Integer firstDeliveryDays;
 
