@@ -19,6 +19,8 @@ public class CoachProfile {
  @Column(name="experience_years",nullable=false) private int experienceYears;
  @Column(nullable=false,columnDefinition="text") private String certifications="[]";
  @Column(name="instagram_handle",length=30) private String instagramHandle;
+ /** Storage reference only; the bytes live in Storage and must be PUBLIC. */
+ @Column(name="profile_image_file_id") private java.util.UUID profileImageFileId;
  @Column(name="result_image_urls",nullable=false,columnDefinition="text") private String resultImageUrls="[]";
  @Enumerated(EnumType.STRING) @Column(nullable=false) private CoachStatus status=CoachStatus.PENDING;
  @Column(name="rejection_reason",length=500) private String rejectionReason;

@@ -553,7 +553,10 @@ class CoachPlanServiceTest {
         assertThatThrownBy(() -> service.patch(coachA, created.planId(), invalid))
                 .isInstanceOfSatisfying(PlanValidationException.class, e -> assertThat(e.issues())
                         .extracting(PlanValidationIssue::code).containsExactly("COMPARE_AT_PRICE_NOT_GREATER_THAN_PRICE"));
-        assertThat(service.detail(created.planId())).isEqualTo(reviewed);
+        // updatedAt is stored with microsecond precision by PostgreSQL, so it is
+        // excluded from the record comparison instead of making the test flaky.
+        assertThat(service.detail(created.planId()))
+                .usingRecursiveComparison().ignoringFields("updatedAt").isEqualTo(reviewed);
 
         var clear = json.readTree("""
                 {"compareAtPrice":null,"description":null,"features":[{"featureId":%d,"fields":null}]}
@@ -712,7 +715,9 @@ class CoachPlanServiceTest {
         assertThatThrownBy(() -> service.patch(coachA, id, removeAnswer))
                 .isInstanceOfSatisfying(PlanValidationException.class, e -> assertThat(e.issues()).containsExactly(
                         PlanValidationIssue.forField("features[0].fields[0].value", "REQUIRED_FIELD_MISSING", interval)));
-        assertThat(service.detail(id)).isEqualTo(updated);
+        // See above: only the microsecond-truncated revision timestamp may differ.
+        assertThat(service.detail(id))
+                .usingRecursiveComparison().ignoringFields("updatedAt").isEqualTo(updated);
     }
 
     @Test

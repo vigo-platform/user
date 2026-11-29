@@ -5,4 +5,5 @@ import java.util.*;
 public interface CoachCertificateRepository extends JpaRepository<CoachCertificate,UUID> {
  List<CoachCertificate> findByApplicationIdOrderByPosition(UUID applicationId);
  long countByApplicationId(UUID applicationId);
+ List<CoachCertificate> findByFileId(UUID fileId);
 }

@@ -59,6 +59,13 @@ public class SecurityConfig {
     // Anonymous coach applications: the only intentionally unauthenticated write path.
     .requestMatchers(POST,"/api/v1/coaches/applications").permitAll()
     .requestMatchers(GET,"/api/v1/coaches/applications/{lookup_token}").permitAll()
+    // Coach card: public and resolved through Storage server-side.
+    .requestMatchers(GET,"/api/v1/coaches/{coach_id}/card").permitAll()
+    .requestMatchers(PUT,"/api/v1/coaches/me/profile-image").hasRole("COACH")
+    .requestMatchers(GET,"/api/v1/coaches/me/certificates/{file_id}/download-url").hasAnyRole("COACH","ADMIN")
+    // Plan document: business authorization happens in PlanFileService.
+    .requestMatchers(GET,"/api/v1/plans/{plan_id}/file/download-url").authenticated()
+    .requestMatchers(PUT,"/api/v1/plans/{plan_id}/file").hasRole("COACH")
     .requestMatchers(GET,"/api/v1/admin/coaches/applications","/api/v1/admin/coaches/applications/{application_id}").hasRole("ADMIN")
     .requestMatchers(POST,"/api/v1/admin/coaches/applications/{application_id}/approve","/api/v1/admin/coaches/applications/{application_id}/reject").hasRole("ADMIN")
     // Coaches manage their own plans.

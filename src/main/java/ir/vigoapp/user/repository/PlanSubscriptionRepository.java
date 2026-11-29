@@ -7,6 +7,15 @@ import java.time.Instant;
 import java.util.*;
 public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscription,Long> {
  Optional<PlanSubscription> findByOrderId(Long orderId);
+
+ /** True when this athlete holds a live subscription to this plan. */
+ @Query("""
+  select count(s) > 0 from PlanSubscription s
+  where s.planId=:planId and s.athleteId=:athleteId
+    and s.status=:active and s.endsAt > :now
+  """)
+ boolean hasActiveSubscription(@Param("planId") Long planId,@Param("athleteId") Long athleteId,
+   @Param("active") SubscriptionStatus active,@Param("now") Instant now);
  List<PlanSubscription> findByAthleteIdOrderByCreatedAtDesc(Long athleteId);
 
  /**
