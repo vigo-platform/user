@@ -97,6 +97,7 @@ Both public coach endpoints return `has_active_plan`, `price`, `compare_at_price
 | Method and path | Access and response data |
 | --- | --- |
 | `GET /api/v1/coaches/me/subscriptions?page=0&size=20` | COACH. One row per owned subscription, newest first, size 1–100. Each row includes `subscription_id`, `athlete_id`, `athlete_display_name`, `plan_id`, `plan_title`, `subscription_status`, `starts_at`, `ends_at`, `delivery_status`, `program_revision` and `program_assigned_at`. |
+| `POST /api/v1/coaches/me/subscriptions/{subscription_id}/program-files` | **Proposed**, disabled by default. Owning COACH with an active subscription. Send one `file` part in `multipart/form-data`. Returns `201 Created` with `data.file_id` (UUID) and `Cache-Control: no-store`. |
 | `PUT /api/v1/coaches/me/subscriptions/{subscription_id}/program` | Owning COACH. Send `file_id` (UUID) and `expected_revision` (integer, `0` for the first assignment). Returns `subscription_id`, `file_id`, `delivery_status`, `program_revision` and `program_assigned_at`. |
 | `GET /api/v1/users/me/subscriptions/{subscription_id}/program/download-url` | The subscribing ATHLETE. Returns `subscription_id`, `program_revision`, `url` and `expires_at` with `Cache-Control: no-store`. |
 
@@ -114,7 +115,7 @@ download nor a payment. Expiration, cancellation, or later loss of a Storage fil
 does not erase the delivery record. User expects the authoritative purchase flow to
 create and activate subscriptions separately.
 
-Use an existing active `PRIVATE` file uploaded through internal Storage gRPC with
+Use an active `PRIVATE` file uploaded through internal Storage gRPC with
 purpose `ATHLETE_PROGRAM` and `owner_user_id` set to the authenticated coach. User
 accepts only Storage creation timestamps strictly after the cutoff saved by V17.
 Older UUIDs receive `409 PROGRAM_FILE_BEFORE_CUTOVER` because User lacks a history
@@ -139,9 +140,6 @@ expiration returns `503 STORAGE_INVALID_LINK`. Already-issued bearer URLs can
 remain usable until their signed expiry after replacement or cancellation. Signing
 requires a Storage backend that supports presigned URLs. The filesystem backend
 returns `503 STORAGE_UNSUPPORTED` through this endpoint.
-Storage's production gRPC listener requires an authenticated client certificate.
-The existing User client does not configure one, so production rollout also
-depends on an authenticated mTLS transport for User-to-Storage traffic.
 
 Flyway V17 installs a trigger on shared-plan file writes before backfilling the
 current `CoachPlan.fileId` references in the same transaction. Plan writes wait
@@ -155,6 +153,148 @@ If migrations and User writers use separate database roles, provision `SELECT`
 and `INSERT` on `plan_file_assignments` and `UPDATE` on its `file_id` column
 for the legacy trigger's upsert. Upgraded writers also need `SELECT` on
 `subscription_program_rollout`.
+
+#### Proposed coach upload
+
+Enable `PROGRAM_UPLOAD_ENABLED=true` only after the route, response, and deployed
+Storage integration are approved. User requires a valid access token whose signed
+COACH role matches the active User account. User takes the owner ID from the
+authenticated numeric subject and checks subscription ownership and the active
+window before reading the body. User checks persisted account role, account
+status, and subscription eligibility again immediately before and after the RPC.
+
+The route accepts exactly one file part named `file`. A second part, unexpected
+field, conflicting multipart headers, or nested multipart receives `400`.
+User stages at most 20 MiB of file data from a request of at most 21 MiB.
+Staging has a 15-second elapsed budget and the route admits two uploads per User
+replica without queueing. Excess concurrency receives `429`, over-limit bodies
+receive `413`, and wrong request media types receive `415`. The upload-specific
+parser and errors apply only to this route.
+
+User sends a server-generated correlation UUID in the existing `UploadMetadata`
+and forwards file data in 32 KiB chunks. Storage validates type and content.
+User validates the returned ID, owner, visibility, purpose, size, and SHA-256
+before recording the result. V18 records the attempt and reserves a successful
+file UUID for its originating subscription. The assignment API still checks the
+expected revision, Storage metadata, and V17 cutoff. The database rejects new
+assignments of bound uploads to other subscriptions and rejects shared-plan use
+of those UUIDs. V19 hardens both write guards.
+
+##### Shared activation requirements
+
+Keep the route disabled until ingress can enforce these settings for this exact
+method and path. They apply to the upload route only.
+
+- Stream requests to User without buffering the body at ingress. Cap the body
+  at 22,020,096 bytes, allow two upstream uploads per User replica with no queue,
+  and cancel the upstream body as soon as either side rejects the request.
+- Enforce a 15-second absolute request-body deadline and an idle body timeout of
+  at most five seconds. Stop forwarding and reset or close the body stream on
+  timeout. The application also checks elapsed time between reads. Ingress
+  deadlines interrupt stalled socket reads. Allow up to 60 seconds for the
+  upstream response with the default 30-second Storage RPC deadline.
+- Set `PROGRAM_UPLOAD_STAGING_DIRECTORY` to a dedicated per-replica mount, for
+  example `/run/vigo-program-uploads` on a 48 MiB tmpfs owned by the User
+  process with mode `0700`. Two admitted files require up to 40 MiB of staged
+  data. For a non-tmpfs mount, check for abandoned staging files on restart
+  before reopening ingress. Files use delete-on-close during normal operation.
+- Apply Flyway V18 and V19 before enabling the route and run the corrected version on
+  every User replica. V19 targets the `public` schema for User tables and guard
+  functions. Flyway must apply it to the same schema and history as V17 and V18.
+  User's unqualified Hibernate and JDBC queries must resolve those `public` tables.
+  The migration role needs the authority to update existing attempts, create the
+  evidence table and helpers, and replace the existing trigger functions.
+  Besides the V17 grants, the User writer needs
+  `SELECT`, `INSERT`, and `UPDATE` on `subscription_program_uploads` and
+  `UPDATE` on the assignment table's `subscription_id`, `revision`, and
+  `assigned_at` columns. The database guards lock the coach's existing user
+  row and require that writer's normal user-row locking privileges.
+- V19 requires `READ COMMITTED` for guarded subscription assignments and new
+  shared-file reservations, including direct writers. The account row lock
+  serializes the decision with upload admission. At higher isolation levels,
+  locking that row alone can leave subsequent reads on an older snapshot.
+  Have the database owner approve this isolation policy before rollout.
+- The guards run with invoker rights and a fixed `pg_catalog, pg_temp` search
+  path. Runtime roles need `USAGE` on `public`, access to the qualified
+  relations, and `EXECUTE` on the guard helpers if function grants are restricted.
+  V19 revokes access to `public.subscription_program_storage_evidence` from
+  `PUBLIC`. Before rollout, approve the effective grants, including memberships
+  and default privileges. Give the trusted User service `SELECT` and `INSERT`
+  for evidence from authenticated Storage metadata. Other guarded writers need
+  read access only. Keep evidence immutable and restrict evidence writes to
+  the trusted User service.
+  Verify that the deployed Storage build keeps byte count and SHA-256 immutable
+  for each UUID.
+
+##### Orphan reconciliation
+
+An `OPEN` attempt is committed in User before sending data to Storage. The
+attempt records the correlation ID, coach, subscription, start time, byte count,
+and SHA-256. User's own validation and size checks can reject a request before
+the RPC. After dispatch, a gRPC status alone supplies no pre-commit receipt.
+All failed RPCs return a safe `503` and leave the attempt `OPEN`. This includes
+`RESOURCE_EXHAUSTED` when User cannot read an oversized Storage response after
+Storage has committed the file. A broken stream can also leave partial data
+for Storage to discard. V19 reopens V18 `REJECTED` rows because the older
+records provide no reliable distinction between these outcomes.
+
+An invalid success response or failed User binding also leaves the attempt
+`OPEN`. After a binding write fails, User makes a separate attempt to record
+the validated UUID on the open record for reconciliation. User never retries a
+Storage upload automatically.
+
+When the returned ID is validated, User records it as `READY` or `QUARANTINED`.
+A failed final authorization or UUID reservation withholds the file ID and
+quarantines the upload. An assignment failure for a `READY` upload can be retried
+with the same ID on its originating subscription.
+
+An `OPEN` attempt with a recorded UUID holds that UUID. For unidentified
+attempts, the coach's new legacy assignments and shared attachments can proceed
+when authenticated Storage metadata proves a different byte count or SHA-256
+from every unidentified attempt. Identical fingerprints and missing evidence
+remain held. Existing attachments and historical assignments stay in place.
+Attaching a detached file again is a new guarded write. Its prior unscoped
+reservation supplies no provenance. User does not use timestamps to rule out
+a candidate.
+
+For reconciliation, coordinate with the Storage owner after the client deadline
+and any in-flight Storage work have settled. The contract accepts a correlation
+ID and provides no lookup by that ID. The inspected Storage implementation
+does not persist it. Use Storage-side evidence to match private
+`ATHLETE_PROGRAM` assets by owner, byte count, checksum, and the attempt time.
+Treat repeated matching uploads as ambiguous unless independent evidence
+identifies the exact file. Keep ambiguous attempts open. The smallest Storage
+capability that would resolve these cases is an authenticated attempt lookup by
+correlation UUID, backed by a durable record of the committed file UUID or a
+definitive pre-commit rejection.
+
+For a confirmed candidate, inspect all `plan_file_assignments` rows for the
+UUID, including historical revisions, shared reservations, and upload
+reservations. Check current `coach_plans.file_id` references as well. With
+operator approval, record a verified unassigned candidate as `QUARANTINED` and
+reserve its UUID for the originating subscription in the same coach-locked
+transaction. Close an attempt without a file only when Storage evidence
+establishes that no upload committed. This workflow does not delete assets.
+Any deletion requires verified ownership and a separately approved retention
+decision.
+
+#### User-to-Storage mTLS
+
+| Environment variable | Configuration |
+| --- | --- |
+| `STORAGE_GRPC_HOST`, `STORAGE_GRPC_PORT` | Internal listener address. The host must match a DNS or IP SAN in Storage's server certificate. Defaults to `127.0.0.1:9090`. |
+| `STORAGE_GRPC_TLS_TRUST_CERTIFICATE` | PEM bundle for the CA that issues Storage's server certificate. |
+| `STORAGE_GRPC_TLS_CERTIFICATE` | PEM client certificate chain, with the leaf first. The leaf must be valid for TLS client auth and its SPIFFE URI SAN must exactly match Storage's `STORAGE_GRPC_CALLER_IDENTITY`. |
+| `STORAGE_GRPC_TLS_PRIVATE_KEY` | Matching unencrypted PEM private key from a restricted, read-only secret mount. |
+| `STORAGE_GRPC_TIMEOUT_MS`, `STORAGE_GRPC_UPLOAD_TIMEOUT_MS` | Positive deadlines in milliseconds. Defaults are 3,000 for metadata and URLs, 30,000 for upload. The streaming download deadline is ten times the metadata deadline. |
+| `STORAGE_GRPC_PLAINTEXT` | Defaults to false. True is accepted only with `dev` as the only active Spring profile and `127.0.0.1` or `::1` as the host. |
+
+Storage must trust the CA that issues the User client certificate. Configure both
+ends before starting User, even if HTTP upload is disabled. User fails startup for
+missing or invalid local TLS material and rejects failed server authentication
+without fallback. Mount the PEMs in the User container at readable paths, such as
+under its existing read-only `/app/.keys` mount. Restart User after certificate
+rotation so it reloads the material.
 
 ## Contract decisions / intentional overrides
 

@@ -10,6 +10,10 @@ import ir.vigoapp.contracts.user.v1.UserAuthInfo;
 import ir.vigoapp.contracts.user.v1.UserLoginInfoResponse;
 import ir.vigoapp.contracts.user.v1.UserServiceGrpc;
 import ir.vigoapp.user.UserApplication;
+import ir.vigoapp.user.api.plan.SubscriptionProgramUploadController;
+import ir.vigoapp.user.domain.AccountStatus;
+import ir.vigoapp.user.domain.Role;
+import ir.vigoapp.user.entity.UserAccount;
 import ir.vigoapp.user.grpc.GrpcServerLifecycle;
 import ir.vigoapp.user.outbox.OutboxWriter;
 import ir.vigoapp.user.repository.CoachApplicationRepository;
@@ -35,6 +39,9 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationContext;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -43,7 +50,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
@@ -54,6 +63,7 @@ import static org.mockito.Mockito.when;
 @SpringBootTest(classes = UserApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "spring.profiles.active=dev", "app.grpc.dev-plaintext-enabled=true", "app.grpc.port=0",
+        "app.storage-grpc.plaintext=true", "app.storage-grpc.host=127.0.0.1",
         "app.grpc.dev-auth-user-agent=grpc-java-netty/1.85.1",
         "management.server.port=0", "app.jwt.jwks-uri=https://auth.example.test/jwks",
         "app.jwt.issuer=https://auth.example.test", "app.jwt.audience=vigo-api", "spring.output.ansi.enabled=never",
@@ -71,6 +81,7 @@ class RequestLoggingTest {
     @LocalServerPort int port;
     @LocalManagementPort int managementPort;
     @Autowired GrpcServerLifecycle grpc;
+    @Autowired ApplicationContext context;
     @MockitoBean UserRepository users;
     @MockitoBean CoachApplicationRepository coachApplications;
     @MockitoBean CoachApplicationTokenRepository coachApplicationTokens;
@@ -88,6 +99,36 @@ class RequestLoggingTest {
     @MockitoBean ProfileService profiles;
     @MockitoBean CredentialService credentials;
     @MockitoBean OutboxWriter outbox;
+    @MockitoBean JwtDecoder decoder;
+
+    @Test void programUploadRouteIsDisabledByDefaultAndExistingErrorsArePreserved() throws Exception {
+        assertThat(context.getBeansOfType(SubscriptionProgramUploadController.class)).isEmpty();
+        var account = new UserAccount();
+        account.setId(COACH);
+        account.setStatus(AccountStatus.ACTIVE);
+        account.setRole(Role.COACH);
+        when(users.findById(COACH)).thenReturn(Optional.of(account));
+        when(decoder.decode("synthetic-coach")).thenReturn(Jwt.withTokenValue("synthetic-coach")
+                .header("alg", "RS256").subject(Long.toString(COACH)).claim("roles", List.of("COACH")).build());
+        try (var client = HttpClient.newHttpClient()) {
+            for (String type : List.of("text/plain", "multipart/form-data")) {
+                var response = requestWithInvalidContent(client, "/api/v1/users/me", "PUT", type);
+                assertThat(response.statusCode()).isEqualTo(500);
+                assertThat(response.body()).contains("INTERNAL_SERVER_ERROR").doesNotContain("INVALID_MULTIPART");
+            }
+            var disabled = requestWithInvalidContent(client, "/api/v1/coaches/me/subscriptions/1/program-files",
+                    "POST", "multipart/form-data");
+            assertThat(disabled.statusCode()).isEqualTo(403);
+        }
+    }
+
+    private HttpResponse<String> requestWithInvalidContent(HttpClient client, String path, String method, String mediaType)
+            throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(5)).header("Authorization", "Bearer synthetic-coach")
+                .header("Content-Type", mediaType).method(method, HttpRequest.BodyPublishers.ofString("invalid")).build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
 
     @Test void httpKeepsSuccessfulReadsQuietAndTracesSecurityRejections(CapturedOutput output) throws Exception {
         when(profiles.publicCoach(COACH)).thenReturn(Map.of("coachId", COACH));

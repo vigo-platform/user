@@ -13,6 +13,7 @@ import ir.vigoapp.user.dto.plan.SubscriptionProgram.Download;
 import ir.vigoapp.user.dto.plan.SubscriptionProgram.Summary;
 import ir.vigoapp.user.repository.PlanFileAssignmentRepository;
 import ir.vigoapp.user.repository.PlanSubscriptionRepository;
+import ir.vigoapp.user.service.storage.ProgramFileStorageEvidence;
 import ir.vigoapp.user.service.storage.StorageClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -37,6 +38,7 @@ public class SubscriptionProgramService {
     private final PlanSubscriptionRepository subscriptions;
     private final PlanFileAssignmentRepository assignments;
     private final StorageClient storage;
+    private final ProgramFileStorageEvidence evidence;
 
     @Transactional(readOnly = true)
     public Views.Paged<Summary> list(long coachId, int page, int size) {
@@ -70,6 +72,7 @@ public class SubscriptionProgramService {
 
         var file = requirePrivateProgram(request.fileId(), coachId);
         requirePostCutoverUpload(file);
+        evidence.record(request.fileId(), coachId, file);
         Instant now = Instant.now();
         requireLive(subscription.getStatus(), subscription.getStartsAt(), subscription.getEndsAt(), now);
         Instant assignedAt = now.truncatedTo(ChronoUnit.MICROS);
@@ -122,7 +125,7 @@ public class SubscriptionProgramService {
         return file;
     }
 
-    private void requirePostCutoverUpload(FileMetadata file) {
+    void requirePostCutoverUpload(FileMetadata file) {
         Instant createdAt;
         try {
             createdAt = Instant.parse(file.getCreatedAt());
@@ -148,7 +151,7 @@ public class SubscriptionProgramService {
                 "زمان انقضای لینک دانلود اعلام‌شده توسط سرویس ذخیره‌سازی نامعتبر است");
     }
 
-    private static void requireLive(SubscriptionStatus status, Instant startsAt, Instant endsAt, Instant now) {
+    static void requireLive(SubscriptionStatus status, Instant startsAt, Instant endsAt, Instant now) {
         if (status != SubscriptionStatus.ACTIVE || startsAt == null || startsAt.isAfter(now)
                 || endsAt == null || !endsAt.isAfter(now)) {
             throw inactiveSubscription();
