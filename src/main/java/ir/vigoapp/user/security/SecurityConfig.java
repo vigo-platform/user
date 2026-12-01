@@ -66,6 +66,9 @@ public class SecurityConfig {
     // Plan document: business authorization happens in PlanFileService.
     .requestMatchers(GET,"/api/v1/plans/{plan_id}/file/download-url").authenticated()
     .requestMatchers(PUT,"/api/v1/plans/{plan_id}/file").hasRole("COACH")
+    .requestMatchers(GET,"/api/v1/coaches/me/subscriptions").hasRole("COACH")
+    .requestMatchers(PUT,"/api/v1/coaches/me/subscriptions/{subscription_id}/program").hasRole("COACH")
+    .requestMatchers(GET,"/api/v1/users/me/subscriptions/{subscription_id}/program/download-url").hasRole("ATHLETE")
     .requestMatchers(GET,"/api/v1/admin/coaches/applications","/api/v1/admin/coaches/applications/{application_id}").hasRole("ADMIN")
     .requestMatchers(POST,"/api/v1/admin/coaches/applications/{application_id}/approve","/api/v1/admin/coaches/applications/{application_id}/reject").hasRole("ADMIN")
     // Coaches manage their own plans.

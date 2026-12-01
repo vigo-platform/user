@@ -92,6 +92,70 @@ Static `/me` matchers precede numeric account-ID routes. The coach list and indi
 
 Both public coach endpoints return `has_active_plan`, `price`, `compare_at_price`, and `currency`. Only active, unarchived plans qualify. The eligible plan with the lowest ID sets the currency for the quote. Within that currency, the lowest price wins, with ties broken by plan ID. `compare_at_price` is nullable. When no plan qualifies, `has_active_plan` is `false` and both amounts and `currency` are `null`.
 
+### Subscription program delivery
+
+| Method and path | Access and response data |
+| --- | --- |
+| `GET /api/v1/coaches/me/subscriptions?page=0&size=20` | COACH. One row per owned subscription, newest first, size 1–100. Each row includes `subscription_id`, `athlete_id`, `athlete_display_name`, `plan_id`, `plan_title`, `subscription_status`, `starts_at`, `ends_at`, `delivery_status`, `program_revision` and `program_assigned_at`. |
+| `PUT /api/v1/coaches/me/subscriptions/{subscription_id}/program` | Owning COACH. Send `file_id` (UUID) and `expected_revision` (integer, `0` for the first assignment). Returns `subscription_id`, `file_id`, `delivery_status`, `program_revision` and `program_assigned_at`. |
+| `GET /api/v1/users/me/subscriptions/{subscription_id}/program/download-url` | The subscribing ATHLETE. Returns `subscription_id`, `program_revision`, `url` and `expires_at` with `Cache-Control: no-store`. |
+
+The coach list includes all recorded subscription states, including `PENDING_PAYMENT`,
+and shows an elapsed `ACTIVE` subscription as `EXPIRED`. Assignment and link issuance
+require persisted `ACTIVE` status, a start time at or before the current time, and a
+future end time. Pending, expired, cancelled, future-start and undated subscriptions
+receive `403 SUBSCRIPTION_NOT_ACTIVE`. Missing or out-of-scope subscriptions receive
+`404 NOT_FOUND`. An eligible subscription without an assignment receives
+`404 PROGRAM_NOT_ASSIGNED` on download.
+
+`WAITING_FOR_PROGRAM` has revision `0` and a null assignment timestamp. `DELIVERED`
+means a coach has published a file for that subscription. It records neither a
+download nor a payment. Expiration, cancellation, or later loss of a Storage file
+does not erase the delivery record. User expects the authoritative purchase flow to
+create and activate subscriptions separately.
+
+Use an existing active `PRIVATE` file uploaded through internal Storage gRPC with
+purpose `ATHLETE_PROGRAM` and `owner_user_id` set to the authenticated coach. User
+accepts only Storage creation timestamps strictly after the cutoff saved by V17.
+Older UUIDs receive `409 PROGRAM_FILE_BEFORE_CUTOVER` because User lacks a history
+of shared files detached before V17. Malformed creation timestamps receive
+`503 STORAGE_INVALID_FILE_METADATA`. Keep the User PostgreSQL and Storage clocks
+synchronized for this cutoff. Upload a fresh file UUID for each subscription and
+each replacement. The first assignment
+publishes revision `1`. Repeating the current file returns the current revision and
+timestamp. A different file with a stale expected revision receives
+`409 PROGRAM_REVISION_CONFLICT`, and a UUID already used for a different delivery,
+an earlier revision, or a shared plan receives `409 PROGRAM_FILE_ALREADY_ASSIGNED`.
+Storage `NOT_FOUND` is returned as `404 STORAGE_NOT_FOUND`. A foreign-owned file
+receives `403` and a file with the wrong visibility or purpose receives
+`400 INVALID_PROGRAM_FILE`.
+
+User requests a link for at most ten minutes, bounded by the whole seconds left
+on the subscription. With less than one second remaining, User returns
+`403 SUBSCRIPTION_NOT_ACTIVE` before signing. After Storage responds, User
+rechecks the subscription and assignment. A replacement during signing returns
+`409 PROGRAM_REVISION_CONFLICT`. A malformed, elapsed, or out-of-window Storage
+expiration returns `503 STORAGE_INVALID_LINK`. Already-issued bearer URLs can
+remain usable until their signed expiry after replacement or cancellation. Signing
+requires a Storage backend that supports presigned URLs. The filesystem backend
+returns `503 STORAGE_UNSUPPORTED` through this endpoint.
+Storage's production gRPC listener requires an authenticated client certificate.
+The existing User client does not configure one, so production rollout also
+depends on an authenticated mTLS transport for User-to-Storage traffic.
+
+Flyway V17 installs a trigger on shared-plan file writes before backfilling the
+current `CoachPlan.fileId` references in the same transaction. Plan writes wait
+for that transaction to commit, then both baseline and upgraded User replicas
+reserve shared UUIDs in `plan_file_assignments`. The table's UUID key serializes
+shared writes against individual assignments. Reservations roll back with their
+writes and survive later replacement or detachment. The migration also stores
+the upload cutoff and adds a coach-list index. Authorized legacy reads still use
+the shared file. A legacy attach of a subscription program receives `409`.
+If migrations and User writers use separate database roles, provision `SELECT`
+and `INSERT` on `plan_file_assignments` and `UPDATE` on its `file_id` column
+for the legacy trigger's upsert. Upgraded writers also need `SELECT` on
+`subscription_program_rollout`.
+
 ## Contract decisions / intentional overrides
 
 Read alongside sibling `api-contracts/rest/user.yaml`, `grpc/users.proto`, `events.md`, `docs/user-storage-scope.md` and `auth/docs/user-grpc.md`.
