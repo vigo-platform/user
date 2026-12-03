@@ -30,6 +30,8 @@ public final class SubscriptionProgram {
             @JsonProperty("file_id") @NotNull UUID fileId,
             @JsonProperty("expected_revision") @NotNull @PositiveOrZero Integer expectedRevision) { }
 
+    public record Upload(@JsonProperty("file_id") UUID fileId) { }
+
     public record Assignment(
             @JsonProperty("subscription_id") long subscriptionId,
             @JsonProperty("file_id") UUID fileId,

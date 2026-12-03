@@ -48,8 +48,15 @@ app:
     host: ${STORAGE_GRPC_HOST:127.0.0.1}
     port: ${STORAGE_GRPC_PORT:9090}
     timeout-ms: ${STORAGE_GRPC_TIMEOUT_MS:3000}
-    # Plaintext is for local development only; production uses mutual TLS.
+    upload-timeout-ms: ${STORAGE_GRPC_UPLOAD_TIMEOUT_MS:30000}
+    trust-certificate: ${STORAGE_GRPC_TLS_TRUST_CERTIFICATE:}
+    certificate: ${STORAGE_GRPC_TLS_CERTIFICATE:}
+    private-key: ${STORAGE_GRPC_TLS_PRIVATE_KEY:}
+    # Plaintext requires only the dev profile and a numeric loopback host.
     plaintext: ${STORAGE_GRPC_PLAINTEXT:false}
+  subscription-program-upload:
+    enabled: ${PROGRAM_UPLOAD_ENABLED:false}
+    staging-directory: ${PROGRAM_UPLOAD_STAGING_DIRECTORY:${java.io.tmpdir}}
   outbox:
     enabled: ${OUTBOX_ENABLED:true}
     poll-ms: ${OUTBOX_POLL_MS:1000}

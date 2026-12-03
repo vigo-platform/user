@@ -23,7 +23,7 @@ import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
 import static org.assertj.core.api.Assertions.*;
-@SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={"spring.profiles.active=dev","app.grpc.dev-plaintext-enabled=true","app.grpc.port=0","app.outbox.enabled=false","management.server.port=0","app.jwt.jwks-uri=https://auth.example.test/jwks","app.jwt.issuer=https://auth.example.test","app.jwt.audience=vigo-api"})
+@SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={"spring.profiles.active=dev","app.grpc.dev-plaintext-enabled=true","app.grpc.port=0","app.outbox.enabled=false","management.server.port=0","app.jwt.jwks-uri=https://auth.example.test/jwks","app.jwt.issuer=https://auth.example.test","app.jwt.audience=vigo-api","app.storage-grpc.plaintext=true","app.storage-grpc.host=127.0.0.1"})
 @Testcontainers(disabledWithoutDocker=true)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class PersistenceKafkaIT {

@@ -26,7 +26,7 @@ class PlanFileServiceTest {
     final CoachPlanRepository plans = mock(CoachPlanRepository.class);
     final PlanSubscriptionRepository subscriptions = mock(PlanSubscriptionRepository.class);
     final StorageClient storage = mock(StorageClient.class);
-    final PlanFileService service = new PlanFileService(plans, subscriptions, storage);
+    final PlanFileService service = new PlanFileService(plans, subscriptions, storage, mock(ProgramFileStorageEvidence.class));
 
     static final long PLAN = 10L;
     static final long COACH = 3L;
