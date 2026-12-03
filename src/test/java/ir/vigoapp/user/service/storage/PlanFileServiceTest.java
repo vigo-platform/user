@@ -8,7 +8,9 @@ import ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus;
 import ir.vigoapp.user.entity.plan.CoachPlan;
 import ir.vigoapp.user.repository.CoachPlanRepository;
 import ir.vigoapp.user.repository.PlanSubscriptionRepository;
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -109,5 +111,17 @@ class PlanFileServiceTest {
 
         assertThatThrownBy(() -> service.attach(COACH, PLAN, FILE))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code).isEqualTo("FILE_NOT_PRIVATE"));
+    }
+
+    @Test
+    void subscriptionProgramCannotBeAttachedAsSharedPlanDocument() {
+        when(plans.findById(PLAN)).thenReturn(Optional.of(plan(null)));
+        when(storage.metadata(FILE)).thenReturn(metadata(FileVisibility.FILE_VISIBILITY_PRIVATE, COACH));
+        var violation = mock(ConstraintViolationException.class);
+        when(violation.getConstraintName()).thenReturn("plan_file_assignments_shared_scope_check");
+        when(plans.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("Shared file conflict", violation));
+
+        assertThatThrownBy(() -> service.attach(COACH, PLAN, FILE))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code).isEqualTo("PROGRAM_FILE_ALREADY_ASSIGNED"));
     }
 }

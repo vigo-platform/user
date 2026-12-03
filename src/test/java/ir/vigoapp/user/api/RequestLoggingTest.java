@@ -20,6 +20,7 @@ import ir.vigoapp.user.repository.CoachInvitationRepository;
 import ir.vigoapp.user.repository.CoachPlanIncludeRepository;
 import ir.vigoapp.user.repository.CoachPlanRepository;
 import ir.vigoapp.user.repository.CoachRepository;
+import ir.vigoapp.user.repository.PlanFileAssignmentRepository;
 import ir.vigoapp.user.repository.PlanSubscriptionRepository;
 import ir.vigoapp.user.repository.UserRepository;
 import ir.vigoapp.user.repository.plan.CoachPlanSelectionRepository;
@@ -80,6 +81,7 @@ class RequestLoggingTest {
     @MockitoBean CoachPlanIncludeRepository coachPlanIncludes;
     @MockitoBean CoachPlanSelectionRepository coachPlanSelections;
     @MockitoBean PlanCatalogRepository planCatalog;
+    @MockitoBean PlanFileAssignmentRepository planFileAssignments;
     @MockitoBean PlanSubscriptionRepository planSubscriptions;
     @MockitoBean CoachRepository coaches;
     @MockitoBean org.springframework.jdbc.core.JdbcTemplate jdbc;

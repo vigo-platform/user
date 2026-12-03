@@ -8,6 +8,8 @@ import ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus;
 import ir.vigoapp.user.entity.plan.CoachPlan;
 import ir.vigoapp.user.repository.CoachPlanRepository;
 import ir.vigoapp.user.repository.PlanSubscriptionRepository;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,7 +45,15 @@ public class PlanFileService {
                     "سند پلن باید فایل خصوصی باشد");
         if (metadata.getOwnerUserId() != callerId) throw ApiException.forbidden();
         plan.setFileId(fileId);
-        plans.saveAndFlush(plan);
+        try {
+            plans.saveAndFlush(plan);
+        } catch (DataIntegrityViolationException failure) {
+            if (failure.getCause() instanceof ConstraintViolationException violation
+                    && "plan_file_assignments_shared_scope_check".equals(violation.getConstraintName())) {
+                throw ApiException.conflict("PROGRAM_FILE_ALREADY_ASSIGNED");
+            }
+            throw failure;
+        }
     }
 
     /**
