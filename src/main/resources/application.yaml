@@ -43,6 +43,7 @@ app:
     private-key: ${GRPC_TLS_PRIVATE_KEY:}
     trust-certificate: ${GRPC_TLS_TRUST_CERTIFICATE:}
     auth-service-identity: ${GRPC_AUTH_SERVICE_IDENTITY:}
+    order-service-identity: ${GRPC_ORDER_SERVICE_IDENTITY:}
   storage-grpc:
     # Internal Storage endpoint. Never exposed to the browser.
     host: ${STORAGE_GRPC_HOST:127.0.0.1}
@@ -53,7 +54,6 @@ app:
   outbox:
     enabled: ${OUTBOX_ENABLED:true}
     poll-ms: ${OUTBOX_POLL_MS:1000}
-  order-callback-token: ${ORDER_CALLBACK_TOKEN:}
   order-grpc:
     # Leave host empty to disable order creation.
     host: ${ORDER_GRPC_HOST:}

@@ -7,7 +7,7 @@ Java 21, Spring Boot **4.1.2**, Maven wrapper 3.9.16 copied from API Gateway. Gr
 | Ticket | Implementation | Verification |
 |---|---|---|
 | SCRUM-40 — Project skeleton, DB migrations, Docker Compose, health metrics | `pom.xml`, wrapper, `domain/`, `V1__users_coaches_outbox.sql`, Dockerfile, compose.yml, actuator/Prometheus | compile/package; PostgreSQL migration IT; static Compose validation |
-| SCRUM-41 — Account registration for athletes and coaches | All eight `UserGrpcEndpoint` RPCs and `CredentialService`; gRPC CreateUser creates ATHLETE/ACTIVE; authenticated coach application creates PENDING without changing role | CredentialServiceTest, GrpcEndpointTest, uniqueness/CAS IT |
+| SCRUM-41 — Account registration for athletes and coaches | Eight Auth RPCs in `UserGrpcEndpoint` and `CredentialService`. `CreateUser` creates an active athlete account, and an authenticated coach application starts in `PENDING`. | CredentialServiceTest, GrpcEndpointTest, uniqueness/CAS IT |
 | SCRUM-42 — RBAC/security filter chain | `SecurityConfig`: RS256 signature, issuer, audience, numeric subject and role validation against the database | JwtSecurityTest uses real signed RSA tokens |
 | SCRUM-43 — Admin user list, vetting, suspension | UserController/ProfileService, locked state transitions, self/admin protections | ProfileServiceTest; secured HTTP tests |
 | SCRUM-44 — Self profile and public coach profile | readonly email/phone, validation, self views, approved-active public view | ProfileServiceTest, validation and route-order HTTP tests |
@@ -255,7 +255,7 @@ The admin screen is a normal ADMIN-authenticated page calling the four
 
 ## Build and tests
 
-Prerequisites are JDK 21 (or newer targeting release 21) and Maven Central access. To download the published `users-grpc-contract:3.1.0`, configure GitHub Packages credentials under server ID `github-vigo-contracts` in `~/.m2/settings.xml`. A locally installed contract also works.
+Prerequisites are JDK 21 (or newer targeting release 21) and Maven Central access. To resolve `users-grpc-contract:3.1.1` from GitHub Packages, configure credentials under server ID `github-vigo-contracts` in `~/.m2/settings.xml`. A locally installed contract also works.
 
 ```sh
 bash ./mvnw -B -ntp test
@@ -315,13 +315,14 @@ Test with an `ATHLETE` token and `GET /api/v1/users` through the public URL. The
 
 ### gRPC transport / service authentication
 
-Default is **fail closed**: without valid TLS certificate/key/trust and exact Auth URI identity, server startup fails; plaintext flag defaults false. All eight RPCs are Auth-only. Production uses grpc-netty-shaded TLS, REQUIRED client certificate, CA chain verification, certificate validity, and exact URI SAN `GRPC_AUTH_SERVICE_IDENTITY` (example `spiffe://vigo.local/service/auth`). No CN fallback, metadata/header trust, reflection endpoint or anonymous health RPC. Configure:
+The server requires a valid TLS certificate, private key, client CA trust bundle, and exact Auth URI identity at startup. Production gRPC validates client certificate chains and authorizes calls by exact URI SAN. Account and credential RPCs require `GRPC_AUTH_SERVICE_IDENTITY`. `ActivatePlanSubscription` requires `GRPC_ORDER_SERVICE_IDENTITY` and mTLS, including in development. Leaving the Order identity unset disables gRPC settlement.
 
 ```
 GRPC_TLS_CERTIFICATE=/app/.keys/user.crt
 GRPC_TLS_PRIVATE_KEY=/app/.keys/user.key
 GRPC_TLS_TRUST_CERTIFICATE=/app/.keys/service-ca.crt
 GRPC_AUTH_SERVICE_IDENTITY=spiffe://vigo.local/service/auth
+GRPC_ORDER_SERVICE_IDENTITY=spiffe://vigo.local/service/order
 GRPC_BIND_ADDRESS=0.0.0.0
 ```
 
@@ -363,7 +364,7 @@ In Bruno, use **Open Collection** and select `api-collection/service/`. The **Us
 
 For protected requests, copy `api-collection/service/.env.example` to an untracked `.env` in the collection directory and set `USER_BEARER_TOKEN`. Replace the sample numeric IDs with real account IDs as needed. For Prometheus, use the private management endpoint on port 8082.
 
-`GrpcEndpointTest` exercises all eight gRPC methods in process. To call them manually, point `grpcurl` at the sibling proto file.
+`GrpcEndpointTest` exercises the account and settlement RPCs in process. To call them manually, point `grpcurl` at the sibling proto file.
 
 ```sh
 # Authorized mTLS: add -cacert <service-ca.crt> -cert <auth-client.crt> -key <auth-client.key>.
@@ -545,11 +546,13 @@ Authenticated requests still identify the caller through the JWT subject.
 |---|---|
 | `POST /api/v1/users/me/plans/{plan_id}/purchase` | Creates or reuses an Order and returns its `orderId`. Send an `idempotencyKey` UUID and reuse it on retries. |
 | `GET /api/v1/users/me/subscriptions` | Lists the athlete's active subscriptions by default. Pass `active=false` for expired and cancelled subscriptions, including archived plans. |
-| `POST /internal/v1/orders/{order_id}/settlement` | Internal callback. After Order confirms payment, User activates access from the settlement timestamp for the duration in the saved quote. |
+| `vigo.user.v1.UserService/ActivatePlanSubscription` | Order calls this internal gRPC method after committing settlement. User activates access from the settlement timestamp for the duration in the saved quote. |
 
 User creates orders through `order-grpc-contract:2.0.0` over mTLS. The
-[purchase guide](docs/plan-purchase.md) describes the callback authentication,
-environment settings, error responses and Bruno requests.
+[purchase guide](docs/plan-purchase.md) describes gRPC authentication,
+environment settings, error responses and Bruno requests. The
+[Order service](https://github.com/vigo-platform/order) serves order details,
+order lists and payments.
 
 ### Coach applicant documents
 

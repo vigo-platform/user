@@ -1,17 +1,24 @@
 package ir.vigoapp.user.service.plan;
 
+import com.google.protobuf.Empty;
+import com.google.protobuf.Timestamp;
+import io.grpc.inprocess.InProcessChannelBuilder;
+import io.grpc.inprocess.InProcessServerBuilder;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 
-
+import ir.vigoapp.contracts.user.v1.ActivatePlanSubscriptionRequest;
+import ir.vigoapp.contracts.user.v1.UserServiceGrpc;
 import ir.vigoapp.user.api.ApiException;
 import ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus;
 import ir.vigoapp.user.dto.plan.PlanPurchases.Subscription;
 import ir.vigoapp.user.entity.plan.subscription.PlanPurchase;
 import ir.vigoapp.user.entity.UserAccount;
+import ir.vigoapp.user.grpc.UserGrpcEndpoint;
 import ir.vigoapp.user.repository.CoachPlanRepository;
 import ir.vigoapp.user.repository.PlanSubscriptionRepository;
 import ir.vigoapp.user.repository.PlanPurchaseRepository;
 import ir.vigoapp.user.repository.UserRepository;
+import ir.vigoapp.user.service.CredentialService;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -163,14 +170,33 @@ class PlanPurchaseFlowTest {
     }
 
     @Test
-    void settlementCanArriveBeforeTheCreateOrderResponse() {
-        when(orders.create(any())).thenAnswer(call -> {
-            PlanPurchase purchase = call.getArgument(0);
-            purchases.activate(purchase.getId(), 9001, Instant.now().minusSeconds(1));
-            return 9001L;
-        });
-        assertThat(purchases.purchase(ATHLETE, PLAN, UUID.randomUUID()).orderId()).isEqualTo(9001);
-        assertThat(purchases.list(ATHLETE, true, 0, 20).content()).hasSize(1);
+    void concurrentGrpcSettlementsCanArriveBeforeTheCreateOrderResponse() throws Exception {
+        var name = InProcessServerBuilder.generateName();
+        var server = InProcessServerBuilder.forName(name).directExecutor()
+                .addService(new UserGrpcEndpoint(mock(CredentialService.class), purchases)).build().start();
+        var channel = InProcessChannelBuilder.forName(name).directExecutor().build();
+        var settledAt = Instant.now().minusSeconds(1).truncatedTo(ChronoUnit.SECONDS);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            when(orders.create(any())).thenAnswer(call -> {
+                PlanPurchase purchase = call.getArgument(0);
+                var request = ActivatePlanSubscriptionRequest.newBuilder().setPurchaseReference(purchase.getId())
+                        .setOrderId(9001).setSettledAt(Timestamp.newBuilder().setSeconds(settledAt.getEpochSecond())).build();
+                var client = UserServiceGrpc.newBlockingStub(channel);
+                var first = pool.submit(() -> client.activatePlanSubscription(request));
+                var second = pool.submit(() -> client.activatePlanSubscription(request));
+                assertThat(first.get(15, TimeUnit.SECONDS)).isEqualTo(Empty.getDefaultInstance());
+                assertThat(second.get(15, TimeUnit.SECONDS)).isEqualTo(Empty.getDefaultInstance());
+                return 9001L;
+            });
+            assertThat(purchases.purchase(ATHLETE, PLAN, UUID.randomUUID()).orderId()).isEqualTo(9001);
+            assertThat(purchases.list(ATHLETE, true, 0, 20).content()).singleElement().satisfies(row -> {
+                assertThat(row.startsAt()).isEqualTo(settledAt);
+                assertThat(row.endsAt()).isEqualTo(settledAt.plus(30, ChronoUnit.DAYS));
+            });
+        } finally {
+            channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+            server.shutdownNow().awaitTermination(5, TimeUnit.SECONDS);
+        }
     }
 
     @Test
