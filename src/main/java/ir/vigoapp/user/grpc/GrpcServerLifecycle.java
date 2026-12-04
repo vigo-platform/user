@@ -34,13 +34,14 @@ public class GrpcServerLifecycle implements SmartLifecycle, HealthIndicator {
   }
   String transport=plaintext?"plaintext":"mtls";
   String identity=env.getProperty("app.grpc.auth-service-identity","");
+  String orderIdentity=env.getProperty("app.grpc.order-service-identity","");
   String stage="server_configuration";
   try {
    var bindAddress=new InetSocketAddress(env.getProperty("app.grpc.bind-address","127.0.0.1"),env.getProperty("app.grpc.port",Integer.class,50051));
    var builder=NettyServerBuilder.forAddress(bindAddress)
     .maxInboundMessageSize(65536).maxConcurrentCallsPerConnection(100)
     .addService(ServerInterceptors.interceptForward(endpoint,new ObservationGrpcServerInterceptor(observations),
-     new AuthServiceInterceptor(identity,plaintext,env.getProperty("app.grpc.dev-auth-user-agent",""))));
+     new AuthServiceInterceptor(identity,orderIdentity,plaintext,env.getProperty("app.grpc.dev-auth-user-agent",""))));
    boolean reflection=plaintext&&!bindAddress.isUnresolved()&&bindAddress.getAddress().isLoopbackAddress();
    if(reflection){
     builder.addService(ProtoReflectionServiceV1.newInstance());
@@ -51,6 +52,9 @@ public class GrpcServerLifecycle implements SmartLifecycle, HealthIndicator {
     stage="tls_configuration";
     String cert=required("app.grpc.certificate"),key=required("app.grpc.private-key"),trust=required("app.grpc.trust-certificate");
     if(identity.isBlank()||!identity.startsWith("spiffe://"))throw new IllegalStateException("Exact Auth SPIFFE URI SAN required");
+    if(!orderIdentity.isBlank()&&(!orderIdentity.startsWith("spiffe://")||orderIdentity.equals(identity))) {
+     throw new IllegalStateException("Exact Order SPIFFE URI SAN must be distinct from Auth");
+    }
     builder.sslContext(GrpcSslContexts.forServer(new File(cert),new File(key)).trustManager(new File(trust)).clientAuth(ClientAuth.REQUIRE).build());
    }
    stage="listen";
@@ -61,7 +65,7 @@ public class GrpcServerLifecycle implements SmartLifecycle, HealthIndicator {
   }catch(Exception e){
    log.atError().addKeyValue("event","grpc_server_start_failed").addKeyValue("transport",transport).addKeyValue("stage",stage)
     .addKeyValue("reason",NestedExceptionUtils.getMostSpecificCause(e).getClass().getSimpleName()).log("User gRPC server could not start.");
-   if(server!=null)server.shutdownNow();server=null;if(e instanceof IllegalStateException ise&&ise.getMessage()!=null&&ise.getMessage().startsWith("Exact Auth"))throw ise;throw new IllegalStateException("Secure gRPC startup failed; check transport configuration");
+   if(server!=null)server.shutdownNow();server=null;if(e instanceof IllegalStateException ise&&ise.getMessage()!=null&&ise.getMessage().startsWith("Exact "))throw ise;throw new IllegalStateException("Secure gRPC startup failed; check transport configuration");
   }
  }
  private String required(String name){String value=env.getProperty(name,"");if(value.isBlank())throw new IllegalStateException("TLS configuration required");return value;}

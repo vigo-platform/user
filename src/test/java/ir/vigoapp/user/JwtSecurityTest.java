@@ -2,7 +2,6 @@ package ir.vigoapp.user;
 import ir.vigoapp.user.api.*;
 import ir.vigoapp.user.api.plan.PublicCoachPlanController;
 import ir.vigoapp.user.api.plan.PlanPurchaseController;
-import ir.vigoapp.user.api.plan.OrderSettlementController;
 import ir.vigoapp.user.domain.*;
 import ir.vigoapp.user.dto.Requests;
 import ir.vigoapp.user.dto.Views;
@@ -36,7 +35,7 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-@WebMvcTest(controllers={UserController.class, CoachPlanManagementController.class, ir.vigoapp.user.api.plan.CoachPlanController.class, PublicCoachPlanController.class, PlanPurchaseController.class, OrderSettlementController.class},properties={"app.jwt.jwks-uri=https://auth.example.test/jwks","app.jwt.issuer=https://auth.example.test","app.jwt.audience=vigo-api","app.order-callback-token=test-order-secret"})
+@WebMvcTest(controllers={UserController.class, CoachPlanManagementController.class, ir.vigoapp.user.api.plan.CoachPlanController.class, PublicCoachPlanController.class, PlanPurchaseController.class},properties={"app.jwt.jwks-uri=https://auth.example.test/jwks","app.jwt.issuer=https://auth.example.test","app.jwt.audience=vigo-api"})
 @Import({SecurityConfig.class,JwtSecurityTest.Keys.class})
 class JwtSecurityTest {
  static final String ISSUER="https://auth.example.test";static final long ID=1L;
@@ -88,18 +87,13 @@ class JwtSecurityTest {
   verifyNoMoreInteractions(purchases);
  }
 
- @Test void settlementRequiresTheConfiguredOrderToken() throws Exception {
-  String path = "/internal/v1/orders/55/settlement";
-  String body = """
-      {"purchaseReference":44,"settledAt":"2026-01-02T03:04:05Z"}
-      """;
-  mvc.perform(post(path).contentType("application/json").content(body)).andExpect(status().isUnauthorized());
-  mvc.perform(post(path).header("Authorization", "Bearer " + good("ATHLETE"))
-      .contentType("application/json").content(body)).andExpect(status().isUnauthorized());
-  mvc.perform(post(path).header("Authorization", "Bearer test-order-secret")
-      .contentType("application/json").content(body)).andExpect(status().isNoContent());
-  verify(purchases).activate(44, 55, Instant.parse("2026-01-02T03:04:05Z"));
-  verifyNoMoreInteractions(purchases);
+ @Test void orderRoutesAreUnavailableOnUserHttpApi() throws Exception {
+  String athlete = "Bearer " + good("ATHLETE");
+  mvc.perform(get("/api/v1/orders").header("Authorization", athlete)).andExpect(status().isForbidden());
+  mvc.perform(get("/api/v1/orders/55").header("Authorization", athlete)).andExpect(status().isForbidden());
+  mvc.perform(post("/api/v1/orders/55/fake-payment").header("Authorization", athlete)).andExpect(status().isForbidden());
+  mvc.perform(post("/internal/v1/orders/55/settlement").header("Authorization", athlete)).andExpect(status().isForbidden());
+  verifyNoInteractions(purchases);
  }
 
  @Test void coachPlanReadsRequireCoachRole() throws Exception {
