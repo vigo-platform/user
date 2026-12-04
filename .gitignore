@@ -16,3 +16,4 @@ api-collection/service/.env
 /build.log
 /test.log
 /integration.log
+.DS_Store
