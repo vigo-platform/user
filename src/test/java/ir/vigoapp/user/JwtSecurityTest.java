@@ -1,6 +1,8 @@
 package ir.vigoapp.user;
 import ir.vigoapp.user.api.*;
 import ir.vigoapp.user.api.plan.PublicCoachPlanController;
+import ir.vigoapp.user.api.plan.PlanPurchaseController;
+import ir.vigoapp.user.api.plan.OrderSettlementController;
 import ir.vigoapp.user.domain.*;
 import ir.vigoapp.user.dto.Requests;
 import ir.vigoapp.user.dto.Views;
@@ -10,7 +12,9 @@ import ir.vigoapp.user.repository.UserRepository;
 import ir.vigoapp.user.security.SecurityConfig;
 import ir.vigoapp.user.service.ProfileService;
 import ir.vigoapp.user.service.plan.OwnedCoachPlanService;
+import ir.vigoapp.user.service.plan.PlanPurchaseService;
 import ir.vigoapp.user.service.plan.PublicCoachPlanService;
+import ir.vigoapp.user.dto.plan.PlanPurchases.Purchase;
 import org.junit.jupiter.api.*;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Bean;
@@ -32,7 +36,7 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-@WebMvcTest(controllers={UserController.class, CoachPlanManagementController.class, ir.vigoapp.user.api.plan.CoachPlanController.class, PublicCoachPlanController.class},properties={"app.jwt.jwks-uri=https://auth.example.test/jwks","app.jwt.issuer=https://auth.example.test","app.jwt.audience=vigo-api"})
+@WebMvcTest(controllers={UserController.class, CoachPlanManagementController.class, ir.vigoapp.user.api.plan.CoachPlanController.class, PublicCoachPlanController.class, PlanPurchaseController.class, OrderSettlementController.class},properties={"app.jwt.jwks-uri=https://auth.example.test/jwks","app.jwt.issuer=https://auth.example.test","app.jwt.audience=vigo-api","app.order-callback-token=test-order-secret"})
 @Import({SecurityConfig.class,JwtSecurityTest.Keys.class})
 class JwtSecurityTest {
  static final String ISSUER="https://auth.example.test";static final long ID=1L;
@@ -42,6 +46,61 @@ class JwtSecurityTest {
  @MockitoBean ir.vigoapp.user.service.plan.CoachPlanService formOptions;
  @MockitoBean OwnedCoachPlanService ownedPlans;
  @MockitoBean PublicCoachPlanService publicPlans;
+ @MockitoBean PlanPurchaseService purchases;
+
+ @Test void purchaseRoutesUseTheAuthenticatedAthleteAndValidateInputs() throws Exception {
+  String purchase = "/api/v1/users/me/plans/10/purchase";
+  String subscriptions = "/api/v1/users/me/subscriptions";
+  var key = UUID.randomUUID();
+  when(purchases.purchase(ID, 10, key)).thenReturn(new Purchase(55));
+  when(purchases.list(eq(ID), anyBoolean(), anyInt(), anyInt()))
+    .thenReturn(new Views.Paged<>(0, 20, 0, 0, List.of()));
+
+  mvc.perform(post(purchase)).andExpect(status().isUnauthorized());
+  mvc.perform(get(subscriptions)).andExpect(status().isUnauthorized());
+  String athlete = "Bearer " + good("ATHLETE");
+  mvc.perform(post(purchase).header("Authorization", athlete)).andExpect(status().isBadRequest());
+  mvc.perform(post(purchase).header("Authorization", athlete).header("Idempotency-Key", "invalid"))
+    .andExpect(status().isBadRequest());
+  mvc.perform(post(purchase).header("Authorization", athlete).header("Idempotency-Key", UUID.randomUUID())
+      .contentType("application/json").content("{\"idempotencyKey\":\"" + key + "\"}"))
+    .andExpect(status().isBadRequest());
+  mvc.perform(post(purchase).header("Authorization", athlete).header("Idempotency-Key", key)
+      .header("X-User-Id", "81")).andExpect(status().isOk())
+    .andExpect(header().string("Cache-Control", "no-store")).andExpect(jsonPath("$.data.orderId").value(55))
+    .andExpect(jsonPath("$.data.subscriptionId").doesNotHaveJsonPath());
+
+  mvc.perform(get(subscriptions).header("Authorization", athlete)).andExpect(status().isOk());
+  mvc.perform(get(subscriptions).param("active", "false").header("Authorization", athlete)).andExpect(status().isOk());
+  mvc.perform(get(subscriptions).param("active", "invalid").header("Authorization", athlete)).andExpect(status().isBadRequest());
+  mvc.perform(get(subscriptions).param("size", "101").header("Authorization", athlete)).andExpect(status().isBadRequest());
+  for (String suffix : List.of("/active", "/past", "/archived", "/44/order")) {
+   mvc.perform(get(subscriptions + suffix).header("Authorization", athlete)).andExpect(status().isForbidden());
+  }
+
+  users.findById(ID).orElseThrow().setRole(Role.COACH);
+  String coach = "Bearer " + good("COACH");
+  mvc.perform(post(purchase).header("Authorization", coach).header("Idempotency-Key", key)).andExpect(status().isForbidden());
+  mvc.perform(get(subscriptions).header("Authorization", coach)).andExpect(status().isForbidden());
+  verify(purchases).purchase(ID, 10, key);
+  verify(purchases).list(ID, true, 0, 20);
+  verify(purchases).list(ID, false, 0, 20);
+  verifyNoMoreInteractions(purchases);
+ }
+
+ @Test void settlementRequiresTheConfiguredOrderToken() throws Exception {
+  String path = "/internal/v1/orders/55/settlement";
+  String body = """
+      {"purchaseReference":44,"settledAt":"2026-01-02T03:04:05Z"}
+      """;
+  mvc.perform(post(path).contentType("application/json").content(body)).andExpect(status().isUnauthorized());
+  mvc.perform(post(path).header("Authorization", "Bearer " + good("ATHLETE"))
+      .contentType("application/json").content(body)).andExpect(status().isUnauthorized());
+  mvc.perform(post(path).header("Authorization", "Bearer test-order-secret")
+      .contentType("application/json").content(body)).andExpect(status().isNoContent());
+  verify(purchases).activate(44, 55, Instant.parse("2026-01-02T03:04:05Z"));
+  verifyNoMoreInteractions(purchases);
+ }
 
  @Test void coachPlanReadsRequireCoachRole() throws Exception {
   var paths = List.of("/api/v1/coaches/me/plans", "/api/v1/coaches/me/plan", "/api/v1/coaches/me/plan/2",

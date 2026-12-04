@@ -1,0 +1,31 @@
+meta {
+  name: List Past Subscriptions
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{base_url}}/api/v1/users/me/subscriptions?active=false&page=0&size=20
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Returns a page of expired or cancelled subscriptions", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.content).to.be.an("array");
+    for (const subscription of data.content) {
+      expect(subscription.status).to.be.oneOf(["EXPIRED", "CANCELLED"]);
+    }
+  });
+}
+
+docs {
+  Lists expired and cancelled subscriptions, including past subscriptions to archived plans.
+}

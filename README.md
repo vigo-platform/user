@@ -111,8 +111,8 @@ receive `403 SUBSCRIPTION_NOT_ACTIVE`. Missing or out-of-scope subscriptions rec
 `WAITING_FOR_PROGRAM` has revision `0` and a null assignment timestamp. `DELIVERED`
 means a coach has published a file for that subscription. It records neither a
 download nor a payment. Expiration, cancellation, or later loss of a Storage file
-does not erase the delivery record. User expects the authoritative purchase flow to
-create and activate subscriptions separately.
+does not erase the delivery record. The Order integration creates and activates
+subscriptions separately.
 
 Use an existing active `PRIVATE` file uploaded through internal Storage gRPC with
 purpose `ATHLETE_PROGRAM` and `owner_user_id` set to the authenticated coach. User
@@ -539,11 +539,17 @@ Plan endpoints use numeric identifiers. `planId` is the plan's ID and
 `coachId` is the coach's numeric user ID.
 Authenticated requests still identify the caller through the JWT subject.
 
-Internally, `PlanPurchaseService` creates a `PENDING_PAYMENT` subscription and calls Order. The request
-carries numeric plan, coach and athlete IDs. The Order response and
-`OrderPaid.data.order_id` use the numeric order ID. A payment-success event
-activates access idempotently. The integration is disabled by default. If Order
-is unavailable, the pending subscription is rolled back.
+### Athlete plan purchases and subscriptions
+
+| Request | Behavior |
+|---|---|
+| `POST /api/v1/users/me/plans/{plan_id}/purchase` | Creates or reuses an Order and returns its `orderId`. Send an `idempotencyKey` UUID and reuse it on retries. |
+| `GET /api/v1/users/me/subscriptions` | Lists the athlete's active subscriptions by default. Pass `active=false` for expired and cancelled subscriptions, including archived plans. |
+| `POST /internal/v1/orders/{order_id}/settlement` | Internal callback. After Order confirms payment, User activates access from the settlement timestamp for the duration in the saved quote. |
+
+User creates orders through `order-grpc-contract:2.0.0` over mTLS. The
+[purchase guide](docs/plan-purchase.md) describes the callback authentication,
+environment settings, error responses and Bruno requests.
 
 ### Coach applicant documents
 
