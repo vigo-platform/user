@@ -1,4 +1,5 @@
 package ir.vigoapp.user.security;
+import ir.vigoapp.user.api.plan.OrderSettlementController;
 import ir.vigoapp.user.domain.*;
 import ir.vigoapp.user.dto.Envelope;
 import ir.vigoapp.user.repository.UserRepository;
@@ -9,6 +10,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
+import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -20,6 +23,8 @@ import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import tools.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.*;
 import static org.springframework.http.HttpMethod.*;
 @Configuration
@@ -52,6 +57,23 @@ public class SecurityConfig {
   if(!(jwt.getClaim("roles") instanceof List<?> roles))throw new IllegalArgumentException();
   return roles.stream().map(role->Role.valueOf((String)role)).toList();
  }
+ @Bean @Order(1) SecurityFilterChain orderSettlementSecurity(HttpSecurity http, ObjectMapper json,
+   @Value("${app.order-callback-token:}") String token) throws Exception {
+  var path = OrderSettlementController.SETTLEMENT_PATH;
+  byte[] expected = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
+  return http.securityMatcher(path).csrf(c -> c.disable())
+   .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+   .requestCache(c -> c.disable())
+   .authorizeHttpRequests(a -> a.requestMatchers(POST, path).access((authentication, context) -> {
+    String header = context.getRequest().getHeader(HttpHeaders.AUTHORIZATION);
+    boolean authorized = !token.isBlank() && header != null
+       && MessageDigest.isEqual(expected, header.getBytes(StandardCharsets.UTF_8));
+    return new AuthorizationDecision(authorized);
+   }).anyRequest().denyAll())
+   .exceptionHandling(e -> e.authenticationEntryPoint((r,s,x) -> write(json,r,s,401,x))
+    .accessDeniedHandler((r,s,x) -> write(json,r,s,403,x)))
+   .build();
+ }
  @Bean SecurityFilterChain apiSecurity(HttpSecurity http,UserRepository users,ObjectMapper json,Environment environment) throws Exception {
   http.csrf(c->c.disable()).sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
    .requestCache(c->c.disable()).formLogin(c->c.disable()).httpBasic(c->c.disable()).logout(c->c.disable())
@@ -67,6 +89,8 @@ public class SecurityConfig {
     // Plan document: business authorization happens in PlanFileService.
     .requestMatchers(GET,"/api/v1/plans/{plan_id}/file/download-url").authenticated()
     .requestMatchers(PUT,"/api/v1/plans/{plan_id}/file").hasRole("COACH")
+    .requestMatchers(POST,"/api/v1/users/me/plans/{plan_id}/purchase").hasRole("ATHLETE")
+    .requestMatchers(GET,"/api/v1/users/me/subscriptions").hasRole("ATHLETE")
     .requestMatchers(GET,"/api/v1/coaches/me/subscriptions").hasRole("COACH")
     .requestMatchers(PUT,"/api/v1/coaches/me/subscriptions/{subscription_id}/program").hasRole("COACH")
     .requestMatchers(GET,"/api/v1/users/me/subscriptions/{subscription_id}/program/download-url").hasRole("ATHLETE")

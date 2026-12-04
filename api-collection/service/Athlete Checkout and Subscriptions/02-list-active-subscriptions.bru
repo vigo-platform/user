@@ -1,0 +1,33 @@
+meta {
+  name: List Active Subscriptions
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{base_url}}/api/v1/users/me/subscriptions?page=0&size=20
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Returns a page of active subscriptions for the athlete dashboard", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.content).to.be.an("array");
+    for (const subscription of data.content) {
+      expect(subscription.status).to.equal("ACTIVE");
+      expect(Date.parse(subscription.endsAt)).to.be.greaterThan(Date.parse(subscription.startsAt));
+    }
+  });
+}
+
+docs {
+  Lists started subscriptions whose access has yet to expire.
+  A coach archiving a plan leaves active subscriptions visible here.
+}

@@ -67,4 +67,7 @@ public interface CoachPlanRepository extends JpaRepository<CoachPlan,Long> {
 
  @Lock(LockModeType.PESSIMISTIC_WRITE) @Query("select p from CoachPlan p where p.id=:id")
  Optional<CoachPlan> lock(@Param("id") Long id);
+
+ @Lock(LockModeType.PESSIMISTIC_READ) @Query("select p from CoachPlan p where p.id=:id")
+ Optional<CoachPlan> lockForPurchase(long id);
 }

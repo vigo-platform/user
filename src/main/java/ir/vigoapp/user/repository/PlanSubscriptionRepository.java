@@ -7,19 +7,50 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.*;
 import org.springframework.data.repository.query.Param;
 import java.time.Instant;
-import java.util.*;
+import java.util.Optional;
 public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscription,Long> {
- Optional<PlanSubscription> findByOrderId(Long orderId);
-
  /** True when this athlete holds a live subscription to this plan. */
  @Query("""
   select count(s) > 0 from PlanSubscription s
   where s.planId=:planId and s.athleteId=:athleteId
-    and s.status=:active and s.endsAt > :now
+    and s.status=:active and s.startsAt <= :now and s.endsAt > :now
   """)
  boolean hasActiveSubscription(@Param("planId") Long planId,@Param("athleteId") Long athleteId,
    @Param("active") SubscriptionStatus active,@Param("now") Instant now);
- List<PlanSubscription> findByAthleteIdOrderByCreatedAtDesc(Long athleteId);
+ String ATHLETE_FILTER = """
+  from PlanSubscription s join CoachPlan plan on plan.id = s.planId
+  where s.athleteId = :athleteId and (
+    (:active = true and s.status = ACTIVE and s.startsAt <= :now and s.endsAt > :now)
+    or (:active = false
+        and (s.status in (EXPIRED, CANCELLED) or (s.status = ACTIVE and s.endsAt <= :now)))
+  )
+  """;
+
+ @Query(value = """
+  select s.id as subscriptionId, s.planId as planId, s.coachId as coachId,
+    coalesce(s.quoteTitle, plan.title) as planTitle, s.orderId as orderId,
+    s.status as status, s.startsAt as startsAt, s.endsAt as endsAt, s.createdAt as createdAt,
+    plan.archived as planArchived, s.quoteAmount as amount, s.quoteCurrency as currency,
+    s.quoteDurationDays as durationDays
+  """ + ATHLETE_FILTER + "order by s.createdAt desc, s.id desc",
+  countQuery = "select count(s) " + ATHLETE_FILTER)
+ Page<AthleteSubscription> findAthleteSubscriptions(long athleteId, boolean active, Instant now, Pageable pageable);
+
+ interface AthleteSubscription {
+  long getSubscriptionId();
+  long getPlanId();
+  long getCoachId();
+  String getPlanTitle();
+  Long getOrderId();
+  SubscriptionStatus getStatus();
+  Instant getStartsAt();
+  Instant getEndsAt();
+  Instant getCreatedAt();
+  boolean getPlanArchived();
+  Long getAmount();
+  String getCurrency();
+  Integer getDurationDays();
+ }
 
  @Lock(LockModeType.PESSIMISTIC_WRITE)
  Optional<PlanSubscription> findByIdAndCoachId(long id, long coachId);
@@ -38,7 +69,7 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
 
  @Query(value = """
   select s.id as subscriptionId, s.athleteId as athleteId, athlete.displayName as athleteDisplayName,
-    s.planId as planId, plan.title as planTitle, s.status as status, s.startsAt as startsAt,
+    s.planId as planId, coalesce(s.quoteTitle, plan.title) as planTitle, s.status as status, s.startsAt as startsAt,
     s.endsAt as endsAt, program.revision as programRevision, program.assignedAt as programAssignedAt
   from PlanSubscription s
   join UserAccount athlete on athlete.id = s.athleteId
@@ -64,15 +95,4 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
   Instant getProgramAssignedAt();
  }
 
- /**
-  * Atomically activates a subscription exactly once. A repeated payment event, or
-  * one arriving after cancellation, updates no row.
-  */
- @Modifying(clearAutomatically=true,flushAutomatically=true)
- @Query("""
-  update PlanSubscription s set s.status=:active,s.startsAt=:starts,s.endsAt=:ends,s.updatedAt=:now
-  where s.id=:id and s.status=:pending
-  """)
- int activate(@Param("id") Long id,@Param("active") SubscriptionStatus active,@Param("pending") SubscriptionStatus pending,
-   @Param("starts") Instant starts,@Param("ends") Instant ends,@Param("now") Instant now);
 }

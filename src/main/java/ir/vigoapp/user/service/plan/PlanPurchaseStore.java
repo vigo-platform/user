@@ -1,0 +1,108 @@
+package ir.vigoapp.user.service.plan;
+
+import ir.vigoapp.user.api.ApiException;
+import ir.vigoapp.user.domain.AccountStatus;
+import ir.vigoapp.user.domain.CoachStatus;
+import ir.vigoapp.user.domain.Role;
+import ir.vigoapp.user.entity.plan.subscription.PlanPurchase;
+import ir.vigoapp.user.entity.plan.subscription.PlanSubscription;
+import ir.vigoapp.user.repository.CoachPlanRepository;
+import ir.vigoapp.user.repository.PlanPurchaseRepository;
+import ir.vigoapp.user.repository.PlanSubscriptionRepository;
+import ir.vigoapp.user.repository.UserRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.UUID;
+
+import static ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus.ACTIVE;
+import static ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus.CANCELLED;
+import static ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus.PENDING_PAYMENT;
+
+@Service
+@RequiredArgsConstructor
+class PlanPurchaseStore {
+    private final PlanPurchaseRepository purchases;
+    private final PlanSubscriptionRepository subscriptions;
+    private final CoachPlanRepository plans;
+    private final UserRepository users;
+
+    @Transactional
+    public PlanPurchase prepare(long athleteId, long planId, UUID purchaseKey) {
+        // Serialize concurrent replays from the same athlete before calling Order.
+        var athlete = users.lock(athleteId).orElseThrow(ApiException::forbidden);
+        if (athlete.getRole() != Role.ATHLETE || athlete.getStatus() != AccountStatus.ACTIVE) {
+            throw ApiException.forbidden();
+        }
+        var existing = purchases.findByAthleteIdAndPurchaseKey(athleteId, purchaseKey);
+        if (existing.isPresent()) {
+            var purchase = existing.get();
+            if (purchase.getPlanId() != planId) throw ApiException.conflict("PURCHASE_KEY_REUSED");
+            return purchase;
+        }
+
+        var plan = plans.lockForPurchase(planId).orElseThrow(ApiException::notFound);
+        var coach = plan.getCoach();
+        if (coach.getStatus() != CoachStatus.APPROVED || coach.getUser().getRole() != Role.COACH
+                || coach.getUser().getStatus() != AccountStatus.ACTIVE) {
+            throw ApiException.notFound();
+        }
+        if (plan.isArchived()) throw ApiException.conflict("PLAN_ARCHIVED");
+        if (!plan.isActive()) throw ApiException.conflict("PLAN_INACTIVE");
+        if (subscriptions.hasActiveSubscription(planId, athleteId, ACTIVE, Instant.now())) {
+            throw ApiException.conflict("PLAN_PURCHASE_ALREADY_OPEN");
+        }
+
+        var purchase = new PlanPurchase();
+        purchase.setPlanId(planId);
+        purchase.setCoachId(plan.getCoachId());
+        purchase.setAthleteId(athleteId);
+        purchase.setPurchaseKey(purchaseKey);
+        purchase.setQuoteTitle(plan.getTitle());
+        purchase.setQuoteAmount(plan.getPrice());
+        purchase.setQuoteCurrency(plan.getCurrency());
+        purchase.setQuoteDurationDays(plan.getDurationDays());
+        return purchases.save(purchase);
+    }
+
+    @Transactional
+    public void recordOrder(long purchaseReference, long orderId) {
+        bindOrder(purchaseReference, orderId);
+    }
+
+    @Transactional
+    public void activate(long purchaseReference, long orderId, Instant settledAt) {
+        var purchase = bindOrder(purchaseReference, orderId);
+        var subscription = purchase.getSubscriptionId() == null
+                ? new PlanSubscription()
+                : subscriptions.findById(purchase.getSubscriptionId()).orElseThrow(ApiException::notFound);
+        if (subscription.getStatus() == CANCELLED) throw ApiException.conflict("ORDER_SUBSCRIPTION_CANCELLED");
+        if (subscription.getStatus() != PENDING_PAYMENT) return;
+
+        subscription.setPlanId(purchase.getPlanId());
+        subscription.setCoachId(purchase.getCoachId());
+        subscription.setAthleteId(purchase.getAthleteId());
+        subscription.setOrderId(orderId);
+        subscription.setQuoteTitle(purchase.getQuoteTitle());
+        subscription.setQuoteAmount(purchase.getQuoteAmount());
+        subscription.setQuoteCurrency(purchase.getQuoteCurrency());
+        subscription.setQuoteDurationDays(purchase.getQuoteDurationDays());
+        subscription.setStatus(ACTIVE);
+        subscription.setStartsAt(settledAt);
+        subscription.setEndsAt(settledAt.plus(purchase.getQuoteDurationDays(), ChronoUnit.DAYS));
+        subscription.setUpdatedAt(Instant.now());
+        purchase.setSubscriptionId(subscriptions.save(subscription).getId());
+    }
+
+    private PlanPurchase bindOrder(long purchaseReference, long orderId) {
+        var purchase = purchases.lock(purchaseReference).orElseThrow(ApiException::notFound);
+        if (purchase.getOrderId() != null && purchase.getOrderId() != orderId) {
+            throw ApiException.conflict("ORDER_ID_MISMATCH");
+        }
+        purchase.setOrderId(orderId);
+        return purchase;
+    }
+}
