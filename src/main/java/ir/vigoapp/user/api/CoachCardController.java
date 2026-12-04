@@ -6,7 +6,9 @@ import ir.vigoapp.user.service.ProfileService;
 import ir.vigoapp.user.service.storage.FileAccessService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.LinkedHashMap;
@@ -38,6 +40,19 @@ public class CoachCardController {
         Map<String, Object> profile = new LinkedHashMap<>(profiles.publicCoach(coach_id));
         profile.put("profile_image_url", files.publicProfileImageUrl(coach_id));
         return Envelope.ok(profile);
+    }
+
+    /**
+     * Uploads a profile image and links it to the caller's coach profile.
+     *
+     * <p>This is the browser-facing upload path. The bytes are forwarded to Storage
+     * over the internal gRPC contract as PUBLIC/PROFILE_IMAGE, and only the returned
+     * file reference is kept.
+     */
+    @PostMapping(value = "/coaches/me/profile-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Envelope<?> uploadProfileImage(Authentication a,
+                                          @RequestPart("file") MultipartFile file) {
+        return Envelope.ok(files.uploadProfileImage(id(a), file));
     }
 
     /** Links an uploaded PUBLIC image to the caller's coach profile. */

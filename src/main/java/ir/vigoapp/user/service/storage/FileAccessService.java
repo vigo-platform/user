@@ -1,6 +1,7 @@
 package ir.vigoapp.user.service.storage;
 
 import ir.vigoapp.contracts.storage.v1.FileMetadata;
+import ir.vigoapp.contracts.storage.v1.FilePurpose;
 import ir.vigoapp.contracts.storage.v1.FileVisibility;
 import ir.vigoapp.user.api.ApiException;
 import ir.vigoapp.user.domain.Role;
@@ -10,10 +11,12 @@ import ir.vigoapp.user.repository.CoachCertificateRepository;
 import ir.vigoapp.user.repository.CoachRepository;
 import ir.vigoapp.user.repository.UserRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -29,6 +32,9 @@ import java.util.UUID;
  */
 @Service
 public class FileAccessService {
+    /** Matches the multipart limit in application.yaml. */
+    static final long MAX_PROFILE_IMAGE_BYTES = 20L * 1024 * 1024;
+
     private final StorageClient storage;
     private final CoachRepository coaches;
     private final CoachCertificateRepository certificates;
@@ -51,6 +57,45 @@ public class FileAccessService {
         if (metadata.getVisibility() != FileVisibility.FILE_VISIBILITY_PUBLIC) return null;
         // Only the reference we stored is resolved; a client cannot inject a file id here.
         return storage.publicUrl(profile.getProfileImageFileId());
+    }
+
+    /**
+     * Uploads a profile image and links it to the caller's coach profile in one step.
+     *
+     * <p>This is the only way a browser can put an image into Storage: User accepts
+     * the upload, forwards the bytes over the internal gRPC contract as PUBLIC with
+     * purpose PROFILE_IMAGE, and keeps only the returned file reference. Storage is
+     * never reachable from the client.
+     */
+    @Transactional
+    public Map<String, Object> uploadProfileImage(long callerId, MultipartFile file) {
+        var profile = coaches.findById(callerId).orElseThrow(ApiException::notFound);
+        if (file == null || file.isEmpty())
+            throw new ApiException(400, "VALIDATION_FAILED", "A file is required", "فایل الزامی است");
+        if (file.getSize() > MAX_PROFILE_IMAGE_BYTES)
+            throw new ApiException(413, "FILE_TOO_LARGE", "Image exceeds the size limit",
+                    "حجم تصویر بیشتر از حد مجاز است");
+
+        FileMetadata uploaded;
+        try {
+            uploaded = storage.upload(file.getInputStream(), callerId,
+                    FileVisibility.FILE_VISIBILITY_PUBLIC, FilePurpose.PROFILE_IMAGE,
+                    file.getOriginalFilename(), file.getContentType());
+        } catch (java.io.IOException e) {
+            throw new ApiException(400, "VALIDATION_FAILED", "File could not be read", "فایل قابل خواندن نیست");
+        } catch (StorageClient.StorageUnavailableException e) {
+            throw new ApiException(e.status(), e.code(), e.getMessage(), "سرویس ذخیره‌سازی در دسترس نیست");
+        }
+
+        UUID fileId = UUID.fromString(uploaded.getFileId());
+        profile.setProfileImageFileId(fileId);
+        coaches.saveAndFlush(profile);
+
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("coach_id", callerId);
+        result.put("profile_image_file_id", fileId.toString());
+        result.put("profile_image_url", storage.publicUrl(fileId));
+        return result;
     }
 
     /** Links a previously uploaded PUBLIC image to the caller's own coach profile. */

@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 public class StorageClient {
     private final ManagedChannel channel;
     private final StorageServiceGrpc.StorageServiceBlockingStub blocking;
+    private final StorageServiceGrpc.StorageServiceStub async;
     private final Duration timeout;
 
     public StorageClient(@Value("${app.storage-grpc.host:127.0.0.1}") String host,
@@ -41,7 +42,55 @@ public class StorageClient {
                 .maxInboundMessageSize(1024 * 1024);
         channel = (plaintext ? builder.usePlaintext() : builder.useTransportSecurity()).build();
         blocking = StorageServiceGrpc.newBlockingStub(channel);
+        async = StorageServiceGrpc.newStub(channel);
         timeout = Duration.ofMillis(timeoutMs);
+    }
+
+    /**
+     * Uploads one file on behalf of the authenticated owner.
+     *
+     * <p>Client-streaming: metadata first, then chunks. The owner id comes from the
+     * caller's authenticated principal, never from the request, and the visibility
+     * is decided by the calling flow. Storage validates the real bytes.
+     */
+    public FileMetadata upload(java.io.InputStream input, long ownerUserId,
+                               FileVisibility visibility, FilePurpose purpose,
+                               String originalFilename, String contentType) {
+        var result = new java.util.concurrent.CompletableFuture<FileMetadata>();
+        var request = async.withDeadlineAfter(timeout.toMillis() * 10, TimeUnit.MILLISECONDS)
+                .uploadFile(new io.grpc.stub.StreamObserver<>() {
+                    @Override public void onNext(UploadFileResponse value) { result.complete(value.getFile()); }
+                    @Override public void onError(Throwable t) { result.completeExceptionally(t); }
+                    @Override public void onCompleted() {
+                        if (!result.isDone()) result.completeExceptionally(
+                                new IllegalStateException("Storage returned no metadata"));
+                    }
+                });
+        try (input) {
+            request.onNext(UploadFileRequest.newBuilder().setMetadata(UploadMetadata.newBuilder()
+                    .setOriginalFilename(originalFilename == null ? "" : originalFilename)
+                    .setContentType(contentType == null ? "application/octet-stream" : contentType)
+                    .setVisibility(visibility)
+                    .setPurpose(purpose)
+                    .setOwnerUserId(ownerUserId)).build());
+            byte[] buffer = new byte[16 * 1024];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                request.onNext(UploadFileRequest.newBuilder()
+                        .setChunk(com.google.protobuf.ByteString.copyFrom(buffer, 0, read)).build());
+            }
+            request.onCompleted();
+            return result.get();
+        } catch (java.io.IOException e) {
+            request.onError(e);
+            throw new StorageUnavailableException("STORAGE_UPLOAD_FAILED", "File could not be read", 400);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new StorageUnavailableException("STORAGE_UNAVAILABLE", "Storage is temporarily unavailable", 503);
+        } catch (java.util.concurrent.ExecutionException e) {
+            if (e.getCause() instanceof StatusRuntimeException status) throw translate(status);
+            throw new StorageUnavailableException("STORAGE_UNAVAILABLE", "Storage is temporarily unavailable", 503);
+        }
     }
 
     public FileMetadata metadata(UUID fileId) {

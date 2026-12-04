@@ -1,6 +1,7 @@
 package ir.vigoapp.user.service.storage;
 
 import ir.vigoapp.contracts.storage.v1.FileMetadata;
+import ir.vigoapp.contracts.storage.v1.FilePurpose;
 import ir.vigoapp.contracts.storage.v1.FileVisibility;
 import ir.vigoapp.user.api.ApiException;
 import ir.vigoapp.user.domain.Role;
@@ -20,6 +21,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.*;
 
 /** Business authorization stays in User: Storage never decides who may read a file. */
@@ -148,5 +150,56 @@ class FileAccessServiceTest {
 
         assertThatThrownBy(() -> service.ownCertificateLink(COACH_ID, Role.COACH, FILE))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code).isEqualTo("FILE_NOT_PRIVATE"));
+    }
+
+    // ── Browser-facing profile image upload ────────────────────────────────
+
+    @Test
+    void uploadProfileImageForwardsBytesAsPublicProfileImageAndLinksIt() throws Exception {
+        var profile = new CoachProfile();
+        profile.setUserId(COACH_ID);
+        when(coaches.findById(COACH_ID)).thenReturn(Optional.of(profile));
+        when(storage.upload(any(), eq(COACH_ID), eq(FileVisibility.FILE_VISIBILITY_PUBLIC),
+                eq(FilePurpose.PROFILE_IMAGE), eq("avatar.png"), eq("image/png")))
+                .thenReturn(FileMetadata.newBuilder().setFileId(FILE.toString()).setOwnerUserId(COACH_ID)
+                        .setVisibility(FileVisibility.FILE_VISIBILITY_PUBLIC).build());
+        when(storage.publicUrl(FILE)).thenReturn("https://cdn.example/avatar");
+
+        var file = new org.springframework.mock.web.MockMultipartFile(
+                "file", "avatar.png", "image/png", new byte[]{1, 2, 3});
+        var result = service.uploadProfileImage(COACH_ID, file);
+
+        assertThat(result).containsEntry("profile_image_file_id", FILE.toString())
+                .containsEntry("profile_image_url", "https://cdn.example/avatar");
+        assertThat(profile.getProfileImageFileId()).isEqualTo(FILE);
+        verify(coaches).saveAndFlush(profile);
+    }
+
+    @Test
+    void emptyOrOversizedUploadIsRejectedBeforeCallingStorage() {
+        var profile = new CoachProfile();
+        profile.setUserId(COACH_ID);
+        when(coaches.findById(COACH_ID)).thenReturn(Optional.of(profile));
+
+        var empty = new org.springframework.mock.web.MockMultipartFile("file", "a.png", "image/png", new byte[0]);
+        assertThatThrownBy(() -> service.uploadProfileImage(COACH_ID, empty))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status).isEqualTo(400));
+
+        var huge = org.mockito.Mockito.mock(org.springframework.web.multipart.MultipartFile.class);
+        when(huge.isEmpty()).thenReturn(false);
+        when(huge.getSize()).thenReturn(FileAccessService.MAX_PROFILE_IMAGE_BYTES + 1);
+        assertThatThrownBy(() -> service.uploadProfileImage(COACH_ID, huge))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status).isEqualTo(413));
+
+        verify(storage, never()).upload(any(), anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
+    void callerWithoutACoachProfileCannotUpload() {
+        when(coaches.findById(COACH_ID)).thenReturn(Optional.empty());
+        var file = new org.springframework.mock.web.MockMultipartFile("file", "a.png", "image/png", new byte[]{1});
+        assertThatThrownBy(() -> service.uploadProfileImage(COACH_ID, file))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status).isEqualTo(404));
+        verify(storage, never()).upload(any(), anyLong(), any(), any(), any(), any());
     }
 }

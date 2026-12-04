@@ -17,6 +17,12 @@ spring:
   jackson:
     deserialization:
       fail-on-unknown-properties: true
+  servlet:
+    multipart:
+      # Profile images and documents are forwarded to Storage, which enforces the
+      # same 20 MiB limit on the real bytes.
+      max-file-size: 20MB
+      max-request-size: 21MB
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
     producer:

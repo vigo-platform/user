@@ -62,6 +62,7 @@ public class SecurityConfig {
     // Coach card: public and resolved through Storage server-side.
     .requestMatchers(GET,"/api/v1/coaches/{coach_id}/card").permitAll()
     .requestMatchers(PUT,"/api/v1/coaches/me/profile-image").hasRole("COACH")
+    .requestMatchers(POST,"/api/v1/coaches/me/profile-image").hasRole("COACH")
     .requestMatchers(GET,"/api/v1/coaches/me/certificates/{file_id}/download-url").hasAnyRole("COACH","ADMIN")
     // Plan document: business authorization happens in PlanFileService.
     .requestMatchers(GET,"/api/v1/plans/{plan_id}/file/download-url").authenticated()
