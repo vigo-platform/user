@@ -16,7 +16,7 @@ Generate a UUID per intended purchase and reuse it on retries. The UUID can also
 be sent in the `Idempotency-Key` header with an empty body. If both are supplied,
 they must match. User reads the price and duration from its catalog and saves
 an internal purchase reference and the quote. It then calls
-`vigo.order.v1.OrderService/CreatePlanOrder` over mTLS using
+`vigo.order.v1.OrderService/CreatePlanOrder` using
 `order-grpc-contract:2.0.0` from `grpc/order/v2.0.0`.
 
 A successful request returns HTTP `200` with `data: {"orderId":9001}`.
@@ -28,7 +28,7 @@ same UUID. An earlier call may already have created the order.
 ## Activate access after settlement
 
 After committing verified settlement, Order calls
-`vigo.user.v1.UserService/ActivatePlanSubscription` over mTLS using
+`vigo.user.v1.UserService/ActivatePlanSubscription` using
 `users-grpc-contract:3.1.1`. The request below uses protobuf JSON field names.
 
 ```json
@@ -47,7 +47,7 @@ request.
 | `INVALID_ARGUMENT` | A nonpositive ID or missing, invalid, or future settlement timestamp. |
 | `NOT_FOUND` | Purchase reference cannot be found. |
 | `FAILED_PRECONDITION` | Purchase belongs to a different order or the subscription is cancelled. |
-| `PERMISSION_DENIED` | Caller lacks the configured Order certificate identity. |
+| `PERMISSION_DENIED` | Caller lacks the configured Order certificate identity or, for dev plaintext, the configured Order peer address. |
 
 ## List my subscriptions
 
@@ -86,8 +86,28 @@ certificate. User checks the server certificate against `ORDER_GRPC_HOST`.
 For gRPC activation, set `GRPC_ORDER_SERVICE_IDENTITY` on User to the exact URI
 SAN of Order's client certificate, for example `spiffe://vigo.local/service/order`.
 User's `GRPC_TLS_TRUST_CERTIFICATE` must trust the issuers of both service client
-certificates. The Order RPC requires mTLS even on development instances.
+certificates.
 Flyway applies the purchase migrations at startup.
+
+For local Compose development, use `docker compose -f compose.yml -f compose.order-dev.yml up -d user`
+to attach User to the internal `vigo-order-dev` network. In the Order Compose
+project, join that network as an external network with alias `order` and assign
+Order the static IPv4 address `172.30.52.3`. Configure its gRPC server to listen
+on `50052` and its plaintext callback to target `user-order:50051`. Do not
+publish the Order gRPC port to the host.
+
+Set these values in the User project's `.env` for that setup:
+
+```dotenv
+SPRING_PROFILES_ACTIVE=dev
+ORDER_GRPC_HOST=order
+ORDER_GRPC_DEV_PLAINTEXT_ENABLED=true
+GRPC_DEV_PLAINTEXT_ENABLED=true
+GRPC_DEV_ORDER_PEER_ADDRESS=172.30.52.3
+```
+
+User checks the callback's TCP peer address. Reserve the configured address
+for the Order container on the internal network.
 
 Open **Athlete Checkout and Subscriptions** in the [User Bruno collection](../api-collection/service/bruno.json)
 and select `Local.example`. Set `USER_BEARER_TOKEN`, `USER_PURCHASE_PLAN_ID`

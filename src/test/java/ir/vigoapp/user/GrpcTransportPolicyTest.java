@@ -94,7 +94,7 @@ class GrpcTransportPolicyTest {
   when(next.startCall(any(),any())).thenReturn(new ServerCall.Listener<>(){});
   when(call.getAttributes()).thenReturn(Attributes.newBuilder().set(Grpc.TRANSPORT_ATTR_SSL_SESSION,session).build());when(session.getPeerCertificates()).thenReturn(new java.security.cert.Certificate[]{cert});
   when(cert.getSubjectAlternativeNames()).thenReturn(List.of(List.of(6,"spiffe://vigo.local/service/other"),List.of(2,"auth")));
-  var interceptor=new AuthServiceInterceptor(AUTH_URI,ORDER_URI,false,"");
+  var interceptor=new AuthServiceInterceptor(AUTH_URI,ORDER_URI,false,"","");
   interceptor.interceptCall(call,new Metadata(),next);verifyNoInteractions(next);verify(call).close(argThat(s->s.getCode()==Status.Code.PERMISSION_DENIED),any());
   when(cert.getSubjectAlternativeNames()).thenReturn(List.of(List.of(6,"spiffe://vigo.local/service/auth")));
   interceptor.interceptCall(call,new Metadata(),next);verify(next).startCall(eq(call),any());verify(cert,times(2)).checkValidity();
@@ -124,7 +124,7 @@ class GrpcTransportPolicyTest {
   when(cert.getSubjectAlternativeNames()).thenReturn(List.of(List.of(6, "spiffe://vigo.local/service/" + service)));
   when(next.startCall(any(), any())).thenReturn(new ServerCall.Listener<>() {});
 
-  new AuthServiceInterceptor(AUTH_URI, orderConfigured ? ORDER_URI : "", plaintext, "")
+  new AuthServiceInterceptor(AUTH_URI, orderConfigured ? ORDER_URI : "", plaintext, "", "")
     .interceptCall(call, new Metadata(), next);
   if (allowed) {
    verify(next).startCall(eq(call), any());

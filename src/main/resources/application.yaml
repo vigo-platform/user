@@ -44,6 +44,7 @@ app:
     port: ${GRPC_PORT:50051}
     bind-address: ${GRPC_BIND_ADDRESS:127.0.0.1}
     dev-plaintext-enabled: ${GRPC_DEV_PLAINTEXT_ENABLED:false}
+    dev-order-peer-address: ${GRPC_DEV_ORDER_PEER_ADDRESS:}
     dev-auth-user-agent: ${GRPC_DEV_AUTH_USER_AGENT:}
     certificate: ${GRPC_TLS_CERTIFICATE:}
     private-key: ${GRPC_TLS_PRIVATE_KEY:}
@@ -70,6 +71,7 @@ app:
   order-grpc:
     # Leave host empty to disable order creation.
     host: ${ORDER_GRPC_HOST:}
+    dev-plaintext-enabled: ${ORDER_GRPC_DEV_PLAINTEXT_ENABLED:false}
     port: ${ORDER_GRPC_PORT:50052}
     timeout-ms: ${ORDER_GRPC_TIMEOUT_MS:3000}
     certificate: ${ORDER_GRPC_TLS_CERTIFICATE:}

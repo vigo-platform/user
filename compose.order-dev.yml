@@ -1,0 +1,16 @@
+# Use with compose.yml for the development Order integration.
+services:
+  user:
+    networks:
+      vigo-app: {}
+      order-dev:
+        aliases: [user-order]
+
+networks:
+  order-dev:
+    name: ${ORDER_DEV_NETWORK_NAME:-vigo-order-dev}
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.52.0/24
+          ip_range: 172.30.52.128/25

@@ -1,16 +1,15 @@
 package ir.vigoapp.user.grpc;
 
 import io.grpc.*;
+import io.grpc.netty.shaded.io.netty.util.NetUtil;
 import ir.vigoapp.contracts.user.v1.UserServiceGrpc;
-import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.net.InetSocketAddress;
 import java.security.cert.X509Certificate;
 
-/** The client CA establishes trust; the RPC and exact URI SAN determine authorization. */
-@RequiredArgsConstructor
+/** Authorizes mTLS callers by RPC and exact URI SAN, with a development plaintext policy. */
 public final class AuthServiceInterceptor implements ServerInterceptor {
     private static final Logger log = LoggerFactory.getLogger(AuthServiceInterceptor.class);
     private static final Metadata.Key<String> USER_AGENT = Metadata.Key.of("user-agent", Metadata.ASCII_STRING_MARSHALLER);
@@ -22,6 +21,19 @@ public final class AuthServiceInterceptor implements ServerInterceptor {
     private final String orderUri;
     private final boolean developmentPlaintext;
     private final String devAuthUserAgent;
+    private final String devOrderPeerAddress;
+
+    public AuthServiceInterceptor(String authUri, String orderUri, boolean developmentPlaintext,
+                                  String devAuthUserAgent, String devOrderPeerAddress) {
+        if (!devOrderPeerAddress.isEmpty() && !NetUtil.isValidIpV4Address(devOrderPeerAddress)) {
+            throw new IllegalArgumentException("Development Order peer address must be a numeric IPv4 address");
+        }
+        this.authUri = authUri;
+        this.orderUri = orderUri;
+        this.developmentPlaintext = developmentPlaintext;
+        this.devAuthUserAgent = devAuthUserAgent;
+        this.devOrderPeerAddress = devOrderPeerAddress;
+    }
 
     @Override
     public <ReqT, RespT> ServerCall.Listener<ReqT> interceptCall(ServerCall<ReqT, RespT> call, Metadata headers,
@@ -39,22 +51,32 @@ public final class AuthServiceInterceptor implements ServerInterceptor {
                     CALLER_SERVICE, authHint ? "auth" : "unverified"), call, headers, next);
         }
 
+        if (developmentPlaintext && orderMethod && !devOrderPeerAddress.isEmpty()
+                && call.getAttributes().get(Grpc.TRANSPORT_ATTR_REMOTE_ADDR) instanceof InetSocketAddress peer
+                && peer.getAddress() != null && peer.getAddress().isSiteLocalAddress()
+                && devOrderPeerAddress.equals(peer.getAddress().getHostAddress())) {
+            return Contexts.interceptCall(Context.current().withValues(CALL, call,
+                    CALLER_IDENTITY, "dev_network", CALLER_SERVICE, "order"), call, headers, next);
+        }
+
         String requiredUri = orderMethod ? orderUri : authUri;
         if (!developmentPlaintext && hasServiceIdentity(call, requiredUri)) {
             return Contexts.interceptCall(Context.current().withValues(CALL, call,
                     CALLER_IDENTITY, "mtls", CALLER_SERVICE, requiredService), call, headers, next);
         }
 
+        String reason = developmentPlaintext ? "order_dev_peer_required" : requiredService + "_service_identity_required";
         var event = log.atWarn().addKeyValue("event", "grpc_access_denied").addKeyValue("result", "REJECTED")
                 .addKeyValue("grpc_method", method).addKeyValue("grpc_status", Status.Code.PERMISSION_DENIED)
                 .addKeyValue("caller_service", "unverified").addKeyValue("transport", developmentPlaintext ? "plaintext" : "mtls")
-                .addKeyValue("reason", requiredService + "_service_identity_required");
+                .addKeyValue("reason", reason);
         if (call.getAttributes().get(Grpc.TRANSPORT_ATTR_REMOTE_ADDR) instanceof InetSocketAddress peer) {
             event.addKeyValue("ip_address", peer.getHostString());
         }
-        event.log("User gRPC request rejected because the required service identity could not be verified.");
-        call.close(Status.PERMISSION_DENIED.withDescription(orderMethod ? "Order service identity required" : "Auth service identity required"),
-                new Metadata());
+        event.log("User gRPC request rejected by the service access policy.");
+        String description = developmentPlaintext ? "Configured development Order peer required"
+                : orderMethod ? "Order service identity required" : "Auth service identity required";
+        call.close(Status.PERMISSION_DENIED.withDescription(description), new Metadata());
         return new ServerCall.Listener<>() {};
     }
 

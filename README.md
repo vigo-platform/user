@@ -360,7 +360,7 @@ Test with an `ATHLETE` token and `GET /api/v1/users` through the public URL. The
 
 ### gRPC transport / service authentication
 
-The server requires a valid TLS certificate, private key, client CA trust bundle, and exact Auth URI identity at startup. Production gRPC validates client certificate chains and authorizes calls by exact URI SAN. Account and credential RPCs require `GRPC_AUTH_SERVICE_IDENTITY`. `ActivatePlanSubscription` requires `GRPC_ORDER_SERVICE_IDENTITY` and mTLS, including in development. Leaving the Order identity unset disables gRPC settlement.
+The server requires a valid TLS certificate, private key, client CA trust bundle, and exact Auth URI identity at startup in production. Production gRPC validates client certificate chains and authorizes calls by exact URI SAN. Account and credential RPCs require `GRPC_AUTH_SERVICE_IDENTITY`. `ActivatePlanSubscription` requires `GRPC_ORDER_SERVICE_IDENTITY` over mTLS. The [development Compose setup](docs/plan-purchase.md#configuration-and-bruno) allows a plaintext callback from Order's configured private peer address.
 
 ```
 GRPC_TLS_CERTIFICATE=/app/.keys/user.crt
@@ -593,7 +593,7 @@ Authenticated requests still identify the caller through the JWT subject.
 | `GET /api/v1/users/me/subscriptions` | Lists the athlete's active subscriptions by default. Pass `active=false` for expired and cancelled subscriptions, including archived plans. |
 | `vigo.user.v1.UserService/ActivatePlanSubscription` | Order calls this internal gRPC method after committing settlement. User activates access from the settlement timestamp for the duration in the saved quote. |
 
-User creates orders through `order-grpc-contract:2.0.0` over mTLS. The
+User creates orders through `order-grpc-contract:2.0.0`, with mTLS by default. The
 [purchase guide](docs/plan-purchase.md) describes gRPC authentication,
 environment settings, error responses and Bruno requests. The
 [Order service](https://github.com/vigo-platform/order) serves order details,

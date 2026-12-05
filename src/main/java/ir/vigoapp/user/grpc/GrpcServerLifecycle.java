@@ -16,7 +16,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.boot.health.contributor.*;
 import java.net.InetSocketAddress;
 import java.io.File;
-import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 @Component("grpcHealthIndicator")
 @RequiredArgsConstructor
@@ -26,7 +26,7 @@ public class GrpcServerLifecycle implements SmartLifecycle, HealthIndicator {
  @Override public synchronized void start(){
   if(isRunning())return;
   boolean plaintext=env.getProperty("app.grpc.dev-plaintext-enabled",Boolean.class,false);
-  boolean dev=Arrays.asList(env.getActiveProfiles()).contains("dev");
+  boolean dev=List.of(env.getActiveProfiles()).equals(List.of("dev"));
   if(plaintext&&!dev){
    log.atError().addKeyValue("event","grpc_server_start_failed").addKeyValue("reason","plaintext_requires_dev_profile")
     .log("gRPC server cannot start in plaintext outside the dev profile.");
@@ -41,7 +41,8 @@ public class GrpcServerLifecycle implements SmartLifecycle, HealthIndicator {
    var builder=NettyServerBuilder.forAddress(bindAddress)
     .maxInboundMessageSize(65536).maxConcurrentCallsPerConnection(100)
     .addService(ServerInterceptors.interceptForward(endpoint,new ObservationGrpcServerInterceptor(observations),
-     new AuthServiceInterceptor(identity,orderIdentity,plaintext,env.getProperty("app.grpc.dev-auth-user-agent",""))));
+     new AuthServiceInterceptor(identity,orderIdentity,plaintext,env.getProperty("app.grpc.dev-auth-user-agent",""),
+      plaintext?env.getProperty("app.grpc.dev-order-peer-address",""):"")));
    boolean reflection=plaintext&&!bindAddress.isUnresolved()&&bindAddress.getAddress().isLoopbackAddress();
    if(reflection){
     builder.addService(ProtoReflectionServiceV1.newInstance());
