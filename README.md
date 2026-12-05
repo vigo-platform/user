@@ -198,8 +198,20 @@ caller identity configured in Storage. In Compose, use paths inside the User
 container, such as the read-only `/app/.keys` mount. Restart User after
 certificate rotation. The same channel serves profile images, program uploads,
 and existing Storage calls. Missing or invalid TLS material fails startup even
-with program upload disabled. Plaintext requires `STORAGE_GRPC_PLAINTEXT=true`,
-the `dev` profile alone, and a numeric loopback host.
+with program upload disabled. For a plaintext Storage server on the internal
+Compose network, set these values in User's environment:
+
+```dotenv
+SPRING_PROFILES_ACTIVE=dev
+STORAGE_GRPC_HOST=storage
+STORAGE_GRPC_PORT=9090
+STORAGE_GRPC_PLAINTEXT=true
+```
+
+User and Storage need a shared, trusted Docker network where `storage` resolves
+to the Storage container. Keep the Storage gRPC port internal and set
+`STORAGE_GRPC_PORT` to the port Storage listens on inside the container.
+For a local process, plaintext also accepts `127.0.0.1` or `::1`.
 
 ## Contract decisions / intentional overrides
 

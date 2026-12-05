@@ -65,9 +65,10 @@ public class StorageClient {
                 .disableRetry()
                 .maxInboundMessageSize(1024 * 1024);
         if (environment.getProperty(SETTINGS + "plaintext", Boolean.class, false)) {
+            boolean localStorage = "127.0.0.1".equals(host) || "::1".equals(host) || "storage".equals(host);
             if (!List.of(environment.getActiveProfiles()).equals(List.of("dev"))
-                    || !("127.0.0.1".equals(host) || "::1".equals(host))) {
-                throw new IllegalStateException("Plaintext Storage gRPC requires the dev profile alone and a loopback IP");
+                    || !localStorage) {
+                throw new IllegalStateException("Plaintext Storage gRPC requires the dev profile alone and a loopback IP or the Compose host 'storage'");
             }
             builder.usePlaintext();
         } else {

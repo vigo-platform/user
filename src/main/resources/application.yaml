@@ -60,7 +60,7 @@ app:
     trust-certificate: ${STORAGE_GRPC_TLS_TRUST_CERTIFICATE:}
     certificate: ${STORAGE_GRPC_TLS_CERTIFICATE:}
     private-key: ${STORAGE_GRPC_TLS_PRIVATE_KEY:}
-    # Plaintext requires only the dev profile and a numeric loopback host.
+    # Plaintext requires the dev profile alone and a loopback IP or the Compose host 'storage'.
     plaintext: ${STORAGE_GRPC_PLAINTEXT:false}
   subscription-program-upload:
     enabled: ${PROGRAM_UPLOAD_ENABLED:false}

@@ -118,13 +118,15 @@ class StorageClientTlsTest {
     }
 
     @Test
-    void plaintextRequiresExplicitLoopbackAndDevAlone() {
-        var environment = new MockEnvironment().withProperty(SETTINGS + "plaintext", "true");
+    void plaintextAllowsLoopbackOrComposeStorageWithDevAlone() {
+        var environment = new MockEnvironment().withProperty(SETTINGS + "plaintext", "true")
+                .withProperty(SETTINGS + "host", "storage");
         assertThatThrownBy(() -> new StorageClient(environment)).isInstanceOf(IllegalStateException.class);
         environment.setActiveProfiles("dev", "prod");
         assertThatThrownBy(() -> new StorageClient(environment)).isInstanceOf(IllegalStateException.class);
         environment.setActiveProfiles("dev");
-        environment.setProperty(SETTINGS + "host", "storage");
+        new StorageClient(environment).shutdown();
+        environment.setProperty(SETTINGS + "host", "storage.example.com");
         assertThatThrownBy(() -> new StorageClient(environment)).isInstanceOf(IllegalStateException.class);
         environment.setProperty(SETTINGS + "host", "127.0.0.1");
         new StorageClient(environment).shutdown();
