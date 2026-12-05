@@ -55,6 +55,8 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
  @Lock(LockModeType.PESSIMISTIC_WRITE)
  Optional<PlanSubscription> findByIdAndCoachId(long id, long coachId);
 
+ Optional<ProgramAccess> findProgramAccessByIdAndCoachId(long id, long coachId);
+
  Optional<ProgramAccess> findProgramAccessByIdAndAthleteId(long id, long athleteId);
 
  @Lock(LockModeType.PESSIMISTIC_READ)

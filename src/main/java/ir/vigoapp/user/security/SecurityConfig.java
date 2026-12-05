@@ -1,4 +1,5 @@
 package ir.vigoapp.user.security;
+import ir.vigoapp.user.api.plan.SubscriptionProgramUploadController;
 import ir.vigoapp.user.domain.*;
 import ir.vigoapp.user.dto.Envelope;
 import ir.vigoapp.user.repository.UserRepository;
@@ -55,7 +56,10 @@ public class SecurityConfig {
  @Bean SecurityFilterChain apiSecurity(HttpSecurity http,UserRepository users,ObjectMapper json,Environment environment) throws Exception {
   http.csrf(c->c.disable()).sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
    .requestCache(c->c.disable()).formLogin(c->c.disable()).httpBasic(c->c.disable()).logout(c->c.disable())
-   .authorizeHttpRequests(a->a
+   .authorizeHttpRequests(a->{
+    if("true".equalsIgnoreCase(environment.getProperty("app.subscription-program-upload.enabled")))
+     a.requestMatchers(POST,SubscriptionProgramUploadController.PATH).hasRole("COACH");
+    a
     // Anonymous coach applications: the only intentionally unauthenticated write path.
     .requestMatchers(POST,"/api/v1/coaches/applications").permitAll()
     .requestMatchers(GET,"/api/v1/coaches/applications/{lookup_token}").permitAll()
@@ -98,7 +102,8 @@ public class SecurityConfig {
     .requestMatchers(GET,"/actuator/health/liveness","/actuator/health/readiness","/actuator/prometheus")
     .access((authentication,context)->new AuthorizationDecision(
      context.getRequest().getLocalPort()==environment.getProperty("local.management.port",Integer.class,-1)))
-    .anyRequest().denyAll())
+    .anyRequest().denyAll();
+   })
    .exceptionHandling(e->e.authenticationEntryPoint((r,s,x)->write(json,r,s,401,x)).accessDeniedHandler((r,s,x)->write(json,r,s,403,x)))
    .oauth2ResourceServer(o->o.authenticationEntryPoint((r,s,x)->write(json,r,s,401,x)).jwt(j->j.jwtAuthenticationConverter(jwt->{
     String subject=jwt.getSubject();

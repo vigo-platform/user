@@ -97,6 +97,7 @@ Both public coach endpoints return `has_active_plan`, `price`, `compare_at_price
 | Method and path | Access and response data |
 | --- | --- |
 | `GET /api/v1/coaches/me/subscriptions?page=0&size=20` | COACH. One row per owned subscription, newest first, size 1–100. Each row includes `subscription_id`, `athlete_id`, `athlete_display_name`, `plan_id`, `plan_title`, `subscription_status`, `starts_at`, `ends_at`, `delivery_status`, `program_revision` and `program_assigned_at`. |
+| `POST /api/v1/coaches/me/subscriptions/{subscription_id}/program-files` | Owning COACH on an active subscription, when enabled. Send one multipart part named `file`. Returns `201` with `file_id` and `Cache-Control: no-store`. |
 | `PUT /api/v1/coaches/me/subscriptions/{subscription_id}/program` | Owning COACH. Send `file_id` (UUID) and `expected_revision` (integer, `0` for the first assignment). Returns `subscription_id`, `file_id`, `delivery_status`, `program_revision` and `program_assigned_at`. |
 | `GET /api/v1/users/me/subscriptions/{subscription_id}/program/download-url` | The subscribing ATHLETE. Returns `subscription_id`, `program_revision`, `url` and `expires_at` with `Cache-Control: no-store`. |
 
@@ -114,7 +115,7 @@ download nor a payment. Expiration, cancellation, or later loss of a Storage fil
 does not erase the delivery record. The Order integration creates and activates
 subscriptions separately.
 
-Use an existing active `PRIVATE` file uploaded through internal Storage gRPC with
+Use an active `PRIVATE` file uploaded through internal Storage gRPC with
 purpose `ATHLETE_PROGRAM` and `owner_user_id` set to the authenticated coach. User
 accepts only Storage creation timestamps strictly after the cutoff saved by V17.
 Older UUIDs receive `409 PROGRAM_FILE_BEFORE_CUTOVER` because User lacks a history
@@ -139,9 +140,6 @@ expiration returns `503 STORAGE_INVALID_LINK`. Already-issued bearer URLs can
 remain usable until their signed expiry after replacement or cancellation. Signing
 requires a Storage backend that supports presigned URLs. The filesystem backend
 returns `503 STORAGE_UNSUPPORTED` through this endpoint.
-Storage's production gRPC listener requires an authenticated client certificate.
-The existing User client does not configure one, so production rollout also
-depends on an authenticated mTLS transport for User-to-Storage traffic.
 
 Flyway V17 installs a trigger on shared-plan file writes before backfilling the
 current `CoachPlan.fileId` references in the same transaction. Plan writes wait
@@ -155,6 +153,53 @@ If migrations and User writers use separate database roles, provision `SELECT`
 and `INSERT` on `plan_file_assignments` and `UPDATE` on its `file_id` column
 for the legacy trigger's upsert. Upgraded writers also need `SELECT` on
 `subscription_program_rollout`.
+
+#### Subscription program upload
+
+`PROGRAM_UPLOAD_ENABLED` defaults to `false`. User authorizes the active coach and
+owned subscription before reading the body and rechecks both before and after
+the Storage RPC. The upload accepts a 20 MiB file in a 21 MiB request, with at
+most two in-flight uploads per replica and a 15-second elapsed body budget.
+An uploaded UUID is reserved for its originating subscription. Publishing it
+still requires a separate revision-checked assignment.
+
+V20 adds the upload attempt and binding. V21 hardens the existing program and
+shared-file write guards. It uses the `public` schema, requires
+`READ COMMITTED` for guarded writers, and revokes PUBLIC access to the trusted
+Storage evidence table. Before rollout, have the database owner confirm the
+schema, effective privileges, and separation of trusted evidence writers from
+guarded writers with read-only evidence access. Enable the route only after
+contract and deployment approval. Configure streaming ingress to enforce the
+21 MiB cap, a 15-second absolute body deadline, an idle timeout of at most five
+seconds and the two-upload limit per replica. Set `PROGRAM_UPLOAD_STAGING_DIRECTORY`
+to a dedicated, quota-limited mount with space for both staged files.
+
+User commits an `OPEN` attempt with a correlation UUID, byte count and SHA-256
+before dispatch. An uncertain result leaves the attempt open and User returns
+a safe error without retrying the Storage RPC. If a binding fails, User tries
+to record the validated UUID for reconciliation. A validated upload whose
+authorization changed is quarantined. An unidentified attempt blocks new uses
+of matching UUIDs unless authenticated Storage metadata proves a different byte
+count or checksum. V21 reopens uncertain V20 rejections.
+
+Reconcile after in-flight work has settled. Storage currently offers no lookup
+by correlation UUID. Use trusted Storage evidence to confirm the exact private
+`ATHLETE_PROGRAM` file by owner, byte count, checksum and timing. Check current and
+historical assignments and shared reservations before quarantining a confirmed
+unassigned UUID in a coach-locked transaction. Keep uncertain attempts open.
+
+#### User-to-Storage mTLS
+
+Configure `STORAGE_GRPC_HOST` to match the Storage server certificate SAN.
+Provide the server CA, User client certificate chain and private key via
+`STORAGE_GRPC_TLS_TRUST_CERTIFICATE`, `STORAGE_GRPC_TLS_CERTIFICATE` and
+`STORAGE_GRPC_TLS_PRIVATE_KEY`. The client certificate URI SAN must match the
+caller identity configured in Storage. In Compose, use paths inside the User
+container, such as the read-only `/app/.keys` mount. Restart User after
+certificate rotation. The same channel serves profile images, program uploads,
+and existing Storage calls. Missing or invalid TLS material fails startup even
+with program upload disabled. Plaintext requires `STORAGE_GRPC_PLAINTEXT=true`,
+the `dev` profile alone, and a numeric loopback host.
 
 ## Contract decisions / intentional overrides
 

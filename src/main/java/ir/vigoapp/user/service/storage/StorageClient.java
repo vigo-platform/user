@@ -1,18 +1,33 @@
 package ir.vigoapp.user.service.storage;
 
+import com.google.protobuf.ByteString;
+import io.grpc.Deadline;
 import io.grpc.ManagedChannel;
-import io.grpc.ManagedChannelBuilder;
 import io.grpc.Status;
+import io.grpc.StatusException;
 import io.grpc.StatusRuntimeException;
+import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
+import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
+import io.grpc.netty.shaded.io.netty.handler.ssl.SslContext;
+import io.grpc.stub.BlockingClientCall;
 import ir.vigoapp.contracts.storage.v1.*;
 import jakarta.annotation.PreDestroy;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.security.GeneralSecurityException;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.Iterator;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Internal client for the Storage service.
@@ -27,23 +42,111 @@ import java.util.concurrent.TimeUnit;
  */
 @Component
 public class StorageClient {
+    private static final String SETTINGS = "app.storage-grpc.";
+    private static final int UPLOAD_CHUNK_BYTES = 32 * 1024;
+
     private final ManagedChannel channel;
     private final StorageServiceGrpc.StorageServiceBlockingStub blocking;
+    private final StorageServiceGrpc.StorageServiceBlockingV2Stub streaming;
     private final StorageServiceGrpc.StorageServiceStub async;
     private final Duration timeout;
+    private final Duration uploadTimeout;
 
-    public StorageClient(@Value("${app.storage-grpc.host:127.0.0.1}") String host,
-                         @Value("${app.storage-grpc.port:9090}") int port,
-                         @Value("${app.storage-grpc.timeout-ms:3000}") long timeoutMs,
-                         @Value("${app.storage-grpc.plaintext:false}") boolean plaintext) {
-        if (timeoutMs <= 0) throw new IllegalArgumentException("Storage gRPC timeout must be positive");
-        var builder = ManagedChannelBuilder.forAddress(host, port)
-                .enableRetry()
+    public StorageClient(Environment environment) {
+        String host = environment.getProperty(SETTINGS + "host", "127.0.0.1");
+        int port = environment.getProperty(SETTINGS + "port", Integer.class, 9090);
+        int timeoutMs = environment.getProperty(SETTINGS + "timeout-ms", Integer.class, 3000);
+        int uploadTimeoutMs = environment.getProperty(SETTINGS + "upload-timeout-ms", Integer.class, 30_000);
+        if (timeoutMs <= 0 || uploadTimeoutMs <= 0) {
+            throw new IllegalArgumentException("Storage gRPC timeouts must be positive");
+        }
+        var builder = NettyChannelBuilder.forAddress(host, port)
+                // An upload may have committed before a transport failure is reported.
+                .disableRetry()
                 .maxInboundMessageSize(1024 * 1024);
-        channel = (plaintext ? builder.usePlaintext() : builder.useTransportSecurity()).build();
+        if (environment.getProperty(SETTINGS + "plaintext", Boolean.class, false)) {
+            if (!List.of(environment.getActiveProfiles()).equals(List.of("dev"))
+                    || !("127.0.0.1".equals(host) || "::1".equals(host))) {
+                throw new IllegalStateException("Plaintext Storage gRPC requires the dev profile alone and a loopback IP");
+            }
+            builder.usePlaintext();
+        } else {
+            // Netty verifies the server certificate against the configured host.
+            builder.sslContext(secureContext(environment));
+        }
+        channel = builder.build();
         blocking = StorageServiceGrpc.newBlockingStub(channel);
+        streaming = StorageServiceGrpc.newBlockingV2Stub(channel);
         async = StorageServiceGrpc.newStub(channel);
         timeout = Duration.ofMillis(timeoutMs);
+        uploadTimeout = Duration.ofMillis(uploadTimeoutMs);
+    }
+
+    private static SslContext secureContext(Environment environment) {
+        File trust = requiredPem(environment, "trust-certificate");
+        File certificate = requiredPem(environment, "certificate");
+        File key = requiredPem(environment, "private-key");
+        try (var input = Files.newInputStream(certificate.toPath())) {
+            var chain = CertificateFactory.getInstance("X.509").generateCertificates(input);
+            if (chain.isEmpty()) throw new IllegalStateException("Storage gRPC client certificate chain is empty");
+            for (var member : chain) ((X509Certificate) member).checkValidity();
+            return GrpcSslContexts.forClient().trustManager(trust).keyManager(certificate, key).build();
+        } catch (GeneralSecurityException | IOException | RuntimeException e) {
+            throw new IllegalStateException("Invalid Storage gRPC TLS material");
+        }
+    }
+
+    private static File requiredPem(Environment environment, String name) {
+        String path = environment.getProperty(SETTINGS + name, "");
+        if (path.isBlank()) throw new IllegalStateException("Storage gRPC TLS requires " + SETTINGS + name);
+        return new File(path);
+    }
+
+    /** Sends metadata followed by bounded chunks and waits for the final RPC status. */
+    public FileMetadata upload(UploadMetadata metadata, InputStream input, long expectedSize) {
+        var deadline = Deadline.after(uploadTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        var call = streaming.withDeadline(deadline).uploadFile();
+        boolean completed = false;
+        try {
+            writeUpload(call, UploadFileRequest.newBuilder().setMetadata(metadata).build(), deadline);
+            byte[] buffer = new byte[UPLOAD_CHUNK_BYTES];
+            long sent = 0;
+            int count;
+            while ((count = input.readNBytes(buffer, 0, buffer.length)) > 0) {
+                sent += count;
+                if (sent > expectedSize) throw Status.INVALID_ARGUMENT.asException();
+                writeUpload(call, UploadFileRequest.newBuilder()
+                        .setChunk(ByteString.copyFrom(buffer, 0, count)).build(), deadline);
+            }
+            if (sent != expectedSize) throw Status.INVALID_ARGUMENT.asException();
+            call.halfClose();
+            var response = call.read(deadline.timeRemaining(TimeUnit.NANOSECONDS), TimeUnit.NANOSECONDS);
+            if (response == null || !response.hasFile()
+                    || call.read(deadline.timeRemaining(TimeUnit.NANOSECONDS), TimeUnit.NANOSECONDS) != null) {
+                throw Status.INTERNAL.asException();
+            }
+            completed = true;
+            return response.getFile();
+        } catch (IOException | TimeoutException | StatusException | StatusRuntimeException e) {
+            throw unavailable();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw unavailable();
+        } finally {
+            if (!completed) call.cancel("Program upload did not complete", null);
+        }
+    }
+
+    private static void writeUpload(BlockingClientCall<UploadFileRequest, UploadFileResponse> call,
+                                    UploadFileRequest request, Deadline deadline)
+            throws InterruptedException, StatusException, TimeoutException {
+        if (!call.write(request, deadline.timeRemaining(TimeUnit.NANOSECONDS), TimeUnit.NANOSECONDS)) {
+            throw Status.INTERNAL.asException();
+        }
+    }
+
+    private static StorageUnavailableException unavailable() {
+        return new StorageUnavailableException("STORAGE_UNAVAILABLE", "Storage is temporarily unavailable", 503);
     }
 
     /**
@@ -153,7 +256,7 @@ public class StorageClient {
             case INVALID_ARGUMENT -> new StorageUnavailableException("STORAGE_INVALID_REQUEST", "Invalid file reference", 400);
             case FAILED_PRECONDITION -> new StorageUnavailableException("STORAGE_PRECONDITION", "File cannot be used for this operation", 409);
             case UNIMPLEMENTED -> new StorageUnavailableException("STORAGE_UNSUPPORTED", "Signed links are unavailable", 503);
-            default -> new StorageUnavailableException("STORAGE_UNAVAILABLE", "Storage is temporarily unavailable", 503);
+            default -> unavailable();
         };
     }
 

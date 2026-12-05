@@ -11,6 +11,7 @@ import ir.vigoapp.user.repository.PlanSubscriptionRepository;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
@@ -29,13 +30,18 @@ public class PlanFileService {
     private final CoachPlanRepository plans;
     private final PlanSubscriptionRepository subscriptions;
     private final StorageClient storage;
+    private final ProgramFileStorageEvidence evidence;
 
-    public PlanFileService(CoachPlanRepository plans, PlanSubscriptionRepository subscriptions, StorageClient storage) {
-        this.plans = plans; this.subscriptions = subscriptions; this.storage = storage;
+    public PlanFileService(CoachPlanRepository plans, PlanSubscriptionRepository subscriptions, StorageClient storage,
+                           ProgramFileStorageEvidence evidence) {
+        this.plans = plans;
+        this.subscriptions = subscriptions;
+        this.storage = storage;
+        this.evidence = evidence;
     }
 
     /** Owner coach attaches a PRIVATE file to their own plan. */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void attach(long callerId, long planId, UUID fileId) {
         CoachPlan plan = plans.findById(planId).orElseThrow(ApiException::notFound);
         if (!plan.getCoachId().equals(callerId)) throw ApiException.forbidden();
@@ -44,6 +50,7 @@ public class PlanFileService {
             throw new ApiException(400, "FILE_NOT_PRIVATE", "A plan document must be a PRIVATE file",
                     "سند پلن باید فایل خصوصی باشد");
         if (metadata.getOwnerUserId() != callerId) throw ApiException.forbidden();
+        evidence.record(fileId, callerId, metadata);
         plan.setFileId(fileId);
         try {
             plans.saveAndFlush(plan);
