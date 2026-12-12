@@ -1,0 +1,58 @@
+meta {
+  name: 42 Get public coach card
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/{{coach_id}}/card
+  body: none
+  auth: none
+}
+
+tests {
+  test("Expected HTTP status", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Card carries the resolved profile image URL", function () {
+    const body = res.getBody();
+    expect(body.success).to.equal(true);
+    expect(body.data).to.have.property("profile_image_url");
+  });
+}
+
+docs {
+  Public, no token. User resolves the profile image through Storage and returns
+  its stable public URL, so the frontend never calls Storage.
+
+  Only APPROVED coaches with an ACTIVE account are returned; anything else is 404.
+  Private data (certificates, storage keys) is never included.
+
+  Saved success example (HTTP 200):
+  ```json
+  {
+    "success": true,
+    "code": "SUCCESS",
+    "message": "Operation successful",
+    "messageFa": "عملیات موفق بود",
+    "data": {
+      "coachId": 10,
+      "displayName": "Synthetic Coach",
+      "headline": "Strength coach",
+      "bio": "A synthetic coaching biography for API testing only.",
+      "specialties": ["strength"],
+      "experienceYears": 3,
+      "certifications": [],
+      "resultImageUrls": [],
+      "avatarUrl": null,
+      "profile_image_url": "https://cdn.example.test/7d1c0b1e-0000-4000-8000-000000000001",
+      "minPlanPrice": null,
+      "activeAthletesCount": 0
+    },
+    "timestamp": "2026-12-12T10:00:00Z"
+  }
+  ```
+
+  `profile_image_url` is null when the coach has no image or the stored file is
+  not PUBLIC.
+}

@@ -1,0 +1,56 @@
+meta {
+  name: 43 Get certificate download URL
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/certificates/{{certificate_file_id}}/download-url
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Expected HTTP status", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Returns a short-lived link", function () {
+    const body = res.getBody();
+    expect(body.success).to.equal(true);
+    expect(body.data.url).to.be.a("string").and.not.empty;
+    expect(body.data.expires_at).to.be.a("string");
+  });
+}
+
+docs {
+  COACH or ADMIN. The file id must belong to a certificate of the caller's own
+  application; an arbitrary id is rejected even when Storage knows it. ADMIN may
+  read any certificate.
+
+  User checks ownership first, then asks Storage for a short-lived URL
+  (about 10 minutes). A public file is rejected with 400 FILE_NOT_PRIVATE.
+
+  Saved success example (HTTP 200):
+  ```json
+  {
+    "success": true,
+    "code": "SUCCESS",
+    "message": "Operation successful",
+    "messageFa": "عملیات موفق بود",
+    "data": {
+      "file_id": "7d1c0b1e-0000-4000-8000-000000000002",
+      "url": "https://storage.example.test/private/...?X-Amz-Signature=...",
+      "expires_at": "2026-12-12T10:10:00Z"
+    },
+    "timestamp": "2026-12-12T10:00:00Z"
+  }
+  ```
+
+  Errors: 400 file is not PRIVATE, 401 missing token, 403 not the owner,
+  404 unknown file, 501 when the Storage backend cannot sign URLs (use the
+  athlete program download route, which streams instead).
+}

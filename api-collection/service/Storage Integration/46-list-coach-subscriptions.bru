@@ -1,0 +1,76 @@
+meta {
+  name: 46 List my coach subscriptions
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions?page=0&size=20
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    const content = res.getBody().data.content;
+    if (content && content.length > 0) {
+      bru.setVar("subscription_id", content[0].subscription_id);
+    }
+  }
+}
+
+tests {
+  test("Expected HTTP status", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Page carries delivery state", function () {
+    const body = res.getBody();
+    expect(body.success).to.equal(true);
+    expect(body.data).to.have.property("content");
+  });
+}
+
+docs {
+  COACH only. Lists the coach's subscriptions so the coach can see which athlete
+  is waiting for a program. `delivery_status` is WAITING_FOR_PROGRAM or DELIVERED.
+
+  The first subscription id is stored in `subscription_id` for the next requests.
+
+  Saved success example (HTTP 200):
+  ```json
+  {
+    "success": true,
+    "code": "SUCCESS",
+    "message": "Operation successful",
+    "messageFa": "عملیات موفق بود",
+    "data": {
+      "page": 0,
+      "size": 20,
+      "totalElements": 1,
+      "totalPages": 1,
+      "content": [
+        {
+          "subscription_id": 301,
+          "athlete_id": 12,
+          "athlete_display_name": "Synthetic Athlete",
+          "plan_id": 42,
+          "plan_title": "Strength Foundation",
+          "subscription_status": "ACTIVE",
+          "starts_at": "2026-12-01T00:00:00Z",
+          "ends_at": "2027-01-01T00:00:00Z",
+          "delivery_status": "WAITING_FOR_PROGRAM",
+          "program_revision": 0,
+          "program_assigned_at": null
+        }
+      ]
+    },
+    "timestamp": "2026-12-12T10:00:00Z"
+  }
+  ```
+
+  Errors: 401 missing token, 403 not a COACH.
+}

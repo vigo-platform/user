@@ -1,0 +1,57 @@
+meta {
+  name: 44 Attach document to my plan
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{base_url}}/api/v1/plans/{{plan_id}}/file
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+body:json {
+  {
+    "file_id": "{{file_id}}"
+  }
+}
+
+tests {
+  test("Expected HTTP status", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Echoes plan and file reference", function () {
+    const body = res.getBody();
+    expect(body.success).to.equal(true);
+    expect(body.data.file_id).to.be.a("string");
+  });
+}
+
+docs {
+  COACH only, and only the coach who owns the plan. The file must already exist
+  in Storage, be PRIVATE, and be owned by the caller.
+
+  A file that is already attached elsewhere returns 409 PROGRAM_FILE_ALREADY_ASSIGNED.
+
+  Saved success example (HTTP 200):
+  ```json
+  {
+    "success": true,
+    "code": "SUCCESS",
+    "message": "Operation successful",
+    "messageFa": "عملیات موفق بود",
+    "data": {
+      "plan_id": 42,
+      "file_id": "7d1c0b1e-0000-4000-8000-000000000001"
+    },
+    "timestamp": "2026-12-12T10:00:00Z"
+  }
+  ```
+
+  Errors: 400 file is not PRIVATE, 401 missing token, 403 not the plan owner
+  or not the file owner, 404 unknown plan or file, 409 file already attached.
+}

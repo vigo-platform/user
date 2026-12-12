@@ -1,0 +1,55 @@
+meta {
+  name: 45 Get plan document download URL
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{base_url}}/api/v1/plans/{{plan_id}}/file/download-url
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Expected HTTP status", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Returns a short-lived link", function () {
+    const body = res.getBody();
+    expect(body.success).to.equal(true);
+    expect(body.data.url).to.be.a("string").and.not.empty;
+  });
+}
+
+docs {
+  Any authenticated caller. User decides access:
+  - the owning coach,
+  - an ADMIN,
+  - an athlete with an ACTIVE subscription whose end date is in the future.
+
+  Everyone else gets 403 before Storage is contacted. A plan without a document
+  returns 404 PLAN_FILE_MISSING.
+
+  Saved success example (HTTP 200):
+  ```json
+  {
+    "success": true,
+    "code": "SUCCESS",
+    "message": "Operation successful",
+    "messageFa": "عملیات موفق بود",
+    "data": {
+      "plan_id": 42,
+      "url": "https://storage.example.test/private/...?X-Amz-Signature=...",
+      "expires_at": "2026-12-12T10:10:00Z"
+    },
+    "timestamp": "2026-12-12T10:00:00Z"
+  }
+  ```
+
+  Errors: 401 missing token, 403 no access, 404 plan or document missing,
+  400 the attached file is not PRIVATE.
+}

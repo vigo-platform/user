@@ -1,0 +1,71 @@
+meta {
+  name: 48 Assign uploaded program to subscription
+  type: http
+  seq: 9
+}
+
+put {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/program
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+body:json {
+  {
+    "file_id": "{{file_id}}",
+    "expected_revision": 0
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    bru.setVar("program_revision", res.getBody().data.program_revision);
+  }
+}
+
+tests {
+  test("Expected HTTP status", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Delivery becomes DELIVERED", function () {
+    const body = res.getBody();
+    expect(body.success).to.equal(true);
+    expect(body.data.delivery_status).to.equal("DELIVERED");
+    expect(body.data.program_revision).to.be.a("number");
+  });
+}
+
+docs {
+  COACH only, for a subscription that belongs to the caller. Attaches a previously
+  uploaded PRIVATE file to the subscription and marks it delivered.
+
+  `expected_revision` is an optimistic lock: send the revision you saw in
+  request 46 (`program_revision`). A stale value is rejected instead of
+  overwriting a newer delivery.
+
+  Saved success example (HTTP 200):
+  ```json
+  {
+    "success": true,
+    "code": "SUCCESS",
+    "message": "Operation successful",
+    "messageFa": "عملیات موفق بود",
+    "data": {
+      "subscription_id": 301,
+      "file_id": "7d1c0b1e-0000-4000-8000-000000000001",
+      "delivery_status": "DELIVERED",
+      "program_revision": 1,
+      "program_assigned_at": "2026-12-12T10:00:00Z"
+    },
+    "timestamp": "2026-12-12T10:00:00Z"
+  }
+  ```
+
+  Errors: 400 invalid body, 401 missing token, 403 not the subscription owner,
+  404 unknown subscription or file, 409 revision conflict or the file is already
+  attached elsewhere.
+}
