@@ -1,0 +1,55 @@
+meta {
+  name: 49 Get my program download URL
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{base_url}}/api/v1/users/me/subscriptions/{{subscription_id}}/program/download-url
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Expected HTTP status", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Returns a short-lived link for the delivered revision", function () {
+    const body = res.getBody();
+    expect(body.success).to.equal(true);
+    expect(body.data.url).to.be.a("string").and.not.empty;
+    expect(body.data.expires_at).to.be.a("string");
+  });
+}
+
+docs {
+  ATHLETE only, and only for a subscription that belongs to the caller.
+
+  User checks that the subscription exists, belongs to the athlete, and has a
+  delivered program before asking Storage for a short-lived URL. The link is a
+  capability, not a permanent address: request a new one after `expires_at`.
+
+  Saved success example (HTTP 200):
+  ```json
+  {
+    "success": true,
+    "code": "SUCCESS",
+    "message": "Operation successful",
+    "messageFa": "عملیات موفق بود",
+    "data": {
+      "subscription_id": 301,
+      "program_revision": 1,
+      "url": "https://storage.example.test/private/...?X-Amz-Signature=...",
+      "expires_at": "2026-12-12T10:10:00Z"
+    },
+    "timestamp": "2026-12-12T10:00:00Z"
+  }
+  ```
+
+  Errors: 401 missing token, 403 not the athlete's subscription, 404 unknown
+  subscription or no program delivered yet.
+}

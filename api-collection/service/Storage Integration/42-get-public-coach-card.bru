@@ -1,0 +1,84 @@
+meta {
+  name: 42 Get public coach card
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/{{coach_id}}/card
+  body: none
+  auth: none
+}
+
+tests {
+  test("Expected HTTP status", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Card carries the resolved profile image URL", function () {
+    const body = res.getBody();
+    expect(body.success).to.equal(true);
+    expect(body.data).to.have.property("profile_image_url");
+  });
+  test("Card carries the plan summary and the plan list", function () {
+    const data = res.getBody().data;
+    expect(data).to.have.property("has_active_plan");
+    expect(data).to.have.property("plans");
+    expect(data.plans).to.be.an("array");
+    expect(data).to.have.property("price");
+    expect(data).to.have.property("compare_at_price");
+    expect(data).to.have.property("currency");
+  });
+}
+
+docs {
+  Public, no token. User resolves the profile image through Storage and returns
+  its stable public URL, so the frontend never calls Storage.
+
+  Only APPROVED coaches with an ACTIVE account are returned; anything else is 404.
+  Private data (certificates, storage keys) is never included.
+
+  Response naming: the profile fields are camelCase, while the price summary,
+  the plan list and the image URL are snake_case. This example was captured from
+  the deployed service (a coach with no active plan and no image).
+
+  Saved success example (HTTP 200):
+  ```json
+  {
+    "success": true,
+    "code": "SUCCESS",
+    "message": "Operation successful",
+    "messageFa": "عملیات موفق بود",
+    "data": {
+      "coachId": 6,
+      "displayName": "یاس منصوری",
+      "headline": null,
+      "bio": "Synthetic biography.",
+      "specialties": ["قدرت، کاهش چربی"],
+      "experienceYears": 6,
+      "certifications": [],
+      "instagramHandle": null,
+      "resultImageUrls": [],
+      "avatarUrl": null,
+      "minPlanPrice": null,
+      "activeAthletesCount": 0,
+      "createdAt": "2026-11-21T15:52:23.683204Z",
+      "updatedAt": "2026-11-21T15:52:23.683204Z",
+      "has_active_plan": false,
+      "price": null,
+      "compare_at_price": null,
+      "currency": null,
+      "plans": [],
+      "profile_image_url": null
+    },
+    "timestamp": "2026-12-12T16:22:36.547451769Z"
+  }
+  ```
+
+  When the coach has an active plan, `has_active_plan` is true and `price`,
+  `compare_at_price` and `currency` describe the cheapest plan; `plans` then
+  holds the snake_case plan summaries (`id`, `title`, `price`, `duration_days`,
+  `is_recommended`, `features`, ...).
+
+  `profile_image_url` is null when the coach has no image or the stored file is
+  not PUBLIC.
+}

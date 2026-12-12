@@ -1,0 +1,66 @@
+meta {
+  name: 40 Upload coach profile image
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{base_url}}/api/v1/coaches/me/profile-image
+  body: multipartForm
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+body:multipart-form {
+  file: @file({{profile_image_path}})
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    bru.setVar("file_id", res.getBody().data.profile_image_file_id);
+  }
+}
+
+tests {
+  test("Expected HTTP status", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Returns a file reference and a public URL", function () {
+    const body = res.getBody();
+    expect(body.success).to.equal(true);
+    expect(body.data.profile_image_file_id).to.be.a("string");
+    expect(body.data.profile_image_url).to.be.a("string").and.not.empty;
+  });
+}
+
+docs {
+  COACH only. Uploads the image to User, which forwards the bytes to Storage as
+  PUBLIC / PROFILE_IMAGE and links the returned reference to the coach profile.
+  Maximum 20 MiB; the real bytes must match the extension.
+
+  Requires a COACH token and an existing coach profile (404 otherwise).
+
+  Saved success example (HTTP 200):
+  ```json
+  {
+    "success": true,
+    "code": "SUCCESS",
+    "message": "Operation successful",
+    "messageFa": "عملیات موفق بود",
+    "data": {
+      "coach_id": 10,
+      "profile_image_file_id": "7d1c0b1e-0000-4000-8000-000000000001",
+      "profile_image_url": "https://cdn.example.test/7d1c0b1e-0000-4000-8000-000000000001"
+    },
+    "timestamp": "2026-12-12T10:00:00Z"
+  }
+  ```
+
+  Errors: 400 empty file or invalid request, 401 missing token, 403 not a COACH,
+  404 no coach profile, 413 larger than 20 MiB, 415 unsupported extension,
+  503 when Storage is unreachable.
+  Examples are synthetic fixtures, not live responses.
+}

@@ -1,0 +1,26 @@
+meta {
+  name: Storage Integration
+  seq: 9
+}
+
+vars {
+  coach_id: 10
+  plan_id: 42
+  subscription_id: 301
+  file_id: 7d1c0b1e-0000-4000-8000-000000000001
+  certificate_file_id: 7d1c0b1e-0000-4000-8000-000000000002
+  profile_image_path: ../fixtures/profile.png
+  program_file_path: ../fixtures/profile.png
+}
+
+docs {
+  Storage is an internal gRPC service. Nothing here calls Storage directly:
+  every request goes to User, and User authorizes the caller before asking
+  Storage for bytes or a short-lived URL.
+
+  Replace coach_id, plan_id, subscription_id, file_id and certificate_file_id
+  with real values from your own environment. The upload requests set `file_id`
+  automatically from their response, so later requests reuse it.
+
+  Every protected request needs a Bearer token in USER_BEARER_TOKEN.
+}

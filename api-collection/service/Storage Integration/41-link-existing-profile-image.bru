@@ -1,0 +1,59 @@
+meta {
+  name: 41 Link existing image to coach profile
+  type: http
+  seq: 2
+}
+
+put {
+  url: {{base_url}}/api/v1/coaches/me/profile-image
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+body:json {
+  {
+    "file_id": "{{file_id}}"
+  }
+}
+
+tests {
+  test("Expected HTTP status", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("Echoes the linked reference", function () {
+    const body = res.getBody();
+    expect(body.success).to.equal(true);
+    expect(body.data.profile_image_file_id).to.be.a("string");
+  });
+}
+
+docs {
+  COACH only. Links a file that already exists in Storage. The file must be
+  PUBLIC and owned by the caller; a PRIVATE file returns 400 FILE_NOT_PUBLIC
+  and another owner's file returns 403.
+
+  Use this when the image was uploaded earlier and only the reference is known.
+  For a direct browser upload use request 40 instead.
+
+  Saved success example (HTTP 200):
+  ```json
+  {
+    "success": true,
+    "code": "SUCCESS",
+    "message": "Operation successful",
+    "messageFa": "عملیات موفق بود",
+    "data": {
+      "coach_id": 10,
+      "profile_image_file_id": "7d1c0b1e-0000-4000-8000-000000000001"
+    },
+    "timestamp": "2026-12-12T10:00:00Z"
+  }
+  ```
+
+  Errors: 400 not a PUBLIC file, 401 missing token, 403 not the owner,
+  404 no coach profile or unknown file.
+}
