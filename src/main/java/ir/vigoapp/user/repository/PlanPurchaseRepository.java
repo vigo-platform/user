@@ -15,4 +15,14 @@ public interface PlanPurchaseRepository extends JpaRepository<PlanPurchase, Long
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from PlanPurchase p where p.id = :id")
     Optional<PlanPurchase> lock(long id);
+
+    /**
+     * Reads only the athlete id, deliberately without loading the entity.
+     *
+     * <p>Settlement locks the athlete row before re-reading the purchase. Loading the
+     * entity first would leave a stale copy in the persistence context, so the later
+     * locked read would return the cached instance and miss a concurrent update.
+     */
+    @Query("select p.athleteId from PlanPurchase p where p.id = :id")
+    Optional<Long> findAthleteId(long id);
 }

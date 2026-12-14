@@ -17,6 +17,22 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
   """)
  boolean hasActiveSubscription(@Param("planId") Long planId,@Param("athleteId") Long athleteId,
    @Param("active") SubscriptionStatus active,@Param("now") Instant now);
+
+ /**
+  * True when this athlete holds a live subscription with a different coach.
+  *
+  * <p>This is the single-active-coach policy: a plan subscription is the
+  * coach-athlete relationship, so one live relationship with coach A forbids
+  * starting a relationship with coach B. Several plans from the same coach are
+  * allowed.
+  */
+ @Query("""
+  select count(s) > 0 from PlanSubscription s
+  where s.athleteId=:athleteId and s.coachId<>:coachId
+    and s.status=:active and s.startsAt <= :now and s.endsAt > :now
+  """)
+ boolean hasActiveSubscriptionWithAnotherCoach(@Param("athleteId") Long athleteId,
+   @Param("coachId") Long coachId,@Param("active") SubscriptionStatus active,@Param("now") Instant now);
  String ATHLETE_FILTER = """
   from PlanSubscription s join CoachPlan plan on plan.id = s.planId
   where s.athleteId = :athleteId and (

@@ -295,6 +295,21 @@ class JwtSecurityTest {
    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.data[0].field").value("displayName"))
    .andExpect(jsonPath("$.data[0].messageFa").isNotEmpty()).andExpect(jsonPath("$.data[0].message_fa").doesNotHaveJsonPath());
  }
+ @Test void athleteAvatarAcceptsAnHttpsUrlAndRejectsTheRemovedMediaPath()throws Exception{
+  // The old /api/v1/media/... route no longer exists, so the field must accept what a client can really produce.
+  mvc.perform(put("/api/v1/users/me").header("Authorization","Bearer "+good("ATHLETE")).contentType("application/json")
+   .content("{\"displayName\":\"Valid Name\",\"avatarUrl\":\"https://cdn.example.test/avatar.png\"}"))
+   .andExpect(status().isOk());
+  mvc.perform(put("/api/v1/users/me").header("Authorization","Bearer "+good("ATHLETE")).contentType("application/json")
+   .content("{\"displayName\":\"Valid Name\",\"avatarUrl\":null}"))
+   .andExpect(status().isOk());
+  mvc.perform(put("/api/v1/users/me").header("Authorization","Bearer "+good("ATHLETE")).contentType("application/json")
+   .content("{\"displayName\":\"Valid Name\",\"avatarUrl\":\"/api/v1/media/7d1c0b1e-0000-4000-8000-000000000001\"}"))
+   .andExpect(status().isBadRequest()).andExpect(jsonPath("$.data[0].field").value("avatarUrl"));
+  mvc.perform(put("/api/v1/users/me").header("Authorization","Bearer "+good("ATHLETE")).contentType("application/json")
+   .content("{\"displayName\":\"Valid Name\",\"avatarUrl\":\"http://insecure.example.test/a.png\"}"))
+   .andExpect(status().isBadRequest());
+ }
  @Test void prometheusNotExposedOnApplicationPortAndWrongMethodsDenied()throws Exception{
   mvc.perform(get("/actuator/prometheus")).andExpect(status().isUnauthorized());
   mvc.perform(post("/api/v1/coaches/"+ID)).andExpect(status().isUnauthorized());

@@ -52,8 +52,14 @@ class PlanPurchaseStore {
         }
         if (plan.isArchived()) throw ApiException.conflict("PLAN_ARCHIVED");
         if (!plan.isActive()) throw ApiException.conflict("PLAN_INACTIVE");
-        if (subscriptions.hasActiveSubscription(planId, athleteId, ACTIVE, Instant.now())) {
+        var now = Instant.now();
+        if (subscriptions.hasActiveSubscription(planId, athleteId, ACTIVE, now)) {
             throw ApiException.conflict("PLAN_PURCHASE_ALREADY_OPEN");
+        }
+        // Single active coach: a live subscription with another coach blocks a new one.
+        // The athlete row is already locked above, so concurrent purchases serialize here.
+        if (subscriptions.hasActiveSubscriptionWithAnotherCoach(athleteId, plan.getCoachId(), ACTIVE, now)) {
+            throw ApiException.conflict("ATHLETE_HAS_ACTIVE_COACH");
         }
 
         var purchase = new PlanPurchase();
@@ -75,12 +81,22 @@ class PlanPurchaseStore {
 
     @Transactional
     public void activate(long purchaseReference, long orderId, Instant settledAt) {
+        // Two purchases may both pass the purchase-time guard before either settles.
+        // Lock the athlete row first so settlements for one athlete serialize, then
+        // re-check the single-active-coach rule inside that lock.
+        var athleteId = purchases.findAthleteId(purchaseReference).orElseThrow(ApiException::notFound);
+        users.lock(athleteId).orElseThrow(ApiException::notFound);
+
         var purchase = bindOrder(purchaseReference, orderId);
         var subscription = purchase.getSubscriptionId() == null
                 ? new PlanSubscription()
                 : subscriptions.findById(purchase.getSubscriptionId()).orElseThrow(ApiException::notFound);
         if (subscription.getStatus() == CANCELLED) throw ApiException.conflict("ORDER_SUBSCRIPTION_CANCELLED");
         if (subscription.getStatus() != PENDING_PAYMENT) return;
+        if (subscriptions.hasActiveSubscriptionWithAnotherCoach(purchase.getAthleteId(), purchase.getCoachId(),
+                ACTIVE, Instant.now())) {
+            throw ApiException.conflict("ATHLETE_HAS_ACTIVE_COACH");
+        }
 
         subscription.setPlanId(purchase.getPlanId());
         subscription.setCoachId(purchase.getCoachId());
