@@ -7,13 +7,17 @@ import java.util.List;
 public final class Requests {
  private Requests() {}
  public static final String UUID_V4="^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
- public static final String MEDIA="^/api/v1/media/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
- public record Profile(@NotBlank @Size(min=2,max=60) String displayName,@Pattern(regexp=MEDIA) String avatarUrl, LocalDate birthDate,Gender gender) {}
+ /**
+  * Absolute HTTPS image URL. Profile and result images are resolved by the client
+  * from the URL it stored; the previous /api/v1/media/... path no longer exists.
+  */
+ public static final String IMAGE_URL="^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/\\S*)?$";
+ public record Profile(@NotBlank @Size(min=2,max=60) String displayName,@Size(max=500) @Pattern(regexp=IMAGE_URL) String avatarUrl, LocalDate birthDate,Gender gender) {}
  public record Certification(@NotBlank @Size(max=100) String title,@Size(max=100) String issuer,@Min(1950) @Max(2100) Integer year) {}
  public record Coach(@NotBlank @Size(min=2,max=60) String displayName,@Size(max=120) String headline,
   @NotBlank @Size(min=20,max=3000) String bio,@NotNull @Size(min=1,max=10) List<@NotBlank @Size(max=40) String> specialties,
   @NotNull @Min(0) @Max(60) Integer experienceYears,@Size(max=20) List<@NotNull @Valid Certification> certifications,
-  @Pattern(regexp="^[A-Za-z0-9._]{1,30}$") String instagramHandle,@Size(max=12) List<@NotNull @Pattern(regexp=MEDIA) String> resultImageUrls) {}
+  @Pattern(regexp="^[A-Za-z0-9._]{1,30}$") String instagramHandle,@Size(max=12) List<@NotNull @Size(max=500) @Pattern(regexp=IMAGE_URL) String> resultImageUrls) {}
  /**
   * Anonymous coach application. It carries only what an applicant can provide
   * without an account; neither a role nor a user identifier is accepted.

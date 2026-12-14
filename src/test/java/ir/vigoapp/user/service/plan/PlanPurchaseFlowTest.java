@@ -54,6 +54,8 @@ class PlanPurchaseFlowTest {
     private static final long ATHLETE = 1;
     private static final long OTHER_ATHLETE = 2;
     private static final long PLAN = 10;
+    private static final long SECOND_COACH = 4;
+    private static final long SECOND_COACH_PLAN = 12;
 
     private OrderClient orders;
     private PlanPurchaseService purchases;
@@ -85,17 +87,20 @@ class PlanPurchaseFlowTest {
                 insert into users (id, email, password_hash, display_name, role, status, credentials_changed_at, created_at, updated_at)
                 values (1, 'athlete@example.test', 'hash', 'Athlete', 'ATHLETE', 'ACTIVE', now(), now(), now()),
                        (2, 'other@example.test', 'hash', 'Other Athlete', 'ATHLETE', 'ACTIVE', now(), now(), now()),
-                       (3, 'coach@example.test', 'hash', 'Coach', 'COACH', 'ACTIVE', now(), now(), now())
+                       (3, 'coach@example.test', 'hash', 'Coach', 'COACH', 'ACTIVE', now(), now(), now()),
+                       (4, 'coach2@example.test', 'hash', 'Second Coach', 'COACH', 'ACTIVE', now(), now(), now())
                 """);
         db.update("""
                 insert into coach_profiles (user_id, display_name, bio, specialties, experience_years,
                     certifications, result_image_urls, status, created_at, updated_at)
-                values (3, 'Coach', 'Coach biography', '[]', 3, '[]', '[]', 'APPROVED', now(), now())
+                values (3, 'Coach', 'Coach biography', '[]', 3, '[]', '[]', 'APPROVED', now(), now()),
+                       (4, 'Second Coach', 'Second coach biography', '[]', 5, '[]', '[]', 'APPROVED', now(), now())
                 """);
         db.update("""
                 insert into coach_plans (id, coach_user_id, title, price, duration_days, is_active, created_at, updated_at)
                 values (10, 3, 'Original plan', 100000, 30, true, now(), now()),
-                       (11, 3, 'Another plan', 10000, 10, true, now(), now())
+                       (11, 3, 'Another plan', 10000, 10, true, now(), now()),
+                       (12, 4, 'Second coach plan', 50000, 20, true, now(), now())
                 """);
 
         var emf = entityManagerFactory.getObject();
@@ -200,8 +205,60 @@ class PlanPurchaseFlowTest {
     }
 
     @Test
-    void historyCombinesExpiredAndCancelledRegardlessOfPlanArchiveStatus() {
-        db.update("update coach_plans set is_archived = true where id = 11");
+    void athleteWithAnActiveCoachCannotBuyFromAnotherCoach() {
+        activeSubscription(ATHLETE, 3);
+        assertThatThrownBy(() -> purchases.purchase(ATHLETE, SECOND_COACH_PLAN, UUID.randomUUID()))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.code).isEqualTo("ATHLETE_HAS_ACTIVE_COACH"));
+        verify(orders, never()).create(any());
+        assertThat(db.queryForObject("select count(*) from plan_purchases", Long.class)).isZero();
+    }
+
+    @Test
+    void theSameCoachMayHoldMoreThanOnePlan() {
+        activeSubscription(ATHLETE, 3);
+        when(orders.create(any())).thenReturn(9002L);
+        assertThat(purchases.purchase(ATHLETE, 11, UUID.randomUUID()).orderId()).isEqualTo(9002L);
+    }
+
+    @Test
+    void settlementCannotActivateASecondCoachEvenWhenBothPurchasesWereCreatedEarlier() {
+        // Both purchases pass the purchase-time guard because neither is active yet;
+        // only the settlement path can still enforce the rule.
+        when(orders.create(any())).thenReturn(9101L, 9102L);
+        var first = purchases.purchase(ATHLETE, PLAN, UUID.randomUUID());
+        var second = purchases.purchase(ATHLETE, SECOND_COACH_PLAN, UUID.randomUUID());
+        assertThat(first.orderId()).isEqualTo(9101L);
+        assertThat(second.orderId()).isEqualTo(9102L);
+
+        var settledAt = Instant.now().minusSeconds(5).truncatedTo(ChronoUnit.SECONDS);
+        purchases.activate(referenceOf(ATHLETE, PLAN), 9101L, settledAt);
+        assertThatThrownBy(() -> purchases.activate(referenceOf(ATHLETE, SECOND_COACH_PLAN), 9102L, settledAt))
+                .isInstanceOfSatisfying(ApiException.class,
+                        error -> assertThat(error.code).isEqualTo("ATHLETE_HAS_ACTIVE_COACH"));
+
+        assertThat(db.queryForObject(
+                "select count(*) from plan_subscriptions where athlete_id = ? and status = 'ACTIVE'",
+                Long.class, ATHLETE)).isEqualTo(1);
+        assertThat(db.queryForObject(
+                "select count(*) from plan_subscriptions where athlete_id = ? and coach_id = ? and status = 'PENDING_PAYMENT'",
+                Long.class, ATHLETE, SECOND_COACH)).isZero();
+    }
+
+    private void activeSubscription(long athleteId, long coachId) {
+        db.update("""
+                insert into plan_subscriptions (plan_id, coach_id, athlete_id, status, starts_at, ends_at, created_at, updated_at)
+                values (?, ?, ?, 'ACTIVE', now() - interval '1 day', now() + interval '29 days', now(), now())
+                """, coachId == 3 ? PLAN : SECOND_COACH_PLAN, coachId, athleteId);
+    }
+
+    private long referenceOf(long athleteId, long planId) {
+        return db.queryForObject("select id from plan_purchases where athlete_id = ? and plan_id = ?",
+                Long.class, athleteId, planId);
+    }
+
+    @Test
+    void historyCombinesExpiredAndCancelledRegardlessOfPlanArchiveStatus() {        db.update("update coach_plans set is_archived = true where id = 11");
         db.update("""
                 insert into plan_subscriptions (plan_id, coach_id, athlete_id, status, starts_at, ends_at, created_at, updated_at)
                 values (11, 3, 1, 'ACTIVE', now() - interval '20 days', now() - interval '10 days', now(), now()),
