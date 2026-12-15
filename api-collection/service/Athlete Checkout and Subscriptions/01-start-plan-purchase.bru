@@ -20,6 +20,11 @@ body:json {
   }
 }
 
+vars:pre-request {
+  purchase_plan_id: 1
+  purchase_key: 0867ce8c-e622-4ac5-8496-73bc1a6c5bdb
+}
+
 tests {
   test("Returns the Order ID", function () {
     expect(res.getStatus()).to.equal(200);
