@@ -172,12 +172,19 @@ class RequestLoggingTest {
 
         var lines = output.getOut().lines().filter(line -> line.contains("event=\"grpc_request_completed\"")).toList();
         assertThat(lines).hasSize(2);
-        assertThat(lines.getFirst()).contains("grpc_method=\"vigo.user.v1.UserService/GetUserLoginInfoByEmail\"",
+        // Independent gRPC executor threads can log completion in either order.
+        var successful = lines.stream().filter(line -> line.contains("grpc_status=\"OK\"")).toList();
+        var failed = lines.stream().filter(line -> line.contains("grpc_status=\"INTERNAL\"")).toList();
+        assertThat(successful).hasSize(1);
+        assertThat(failed).hasSize(1);
+        var successfulLine = successful.getFirst();
+        var failedLine = failed.getFirst();
+        assertThat(successfulLine).contains("grpc_method=\"vigo.user.v1.UserService/GetUserLoginInfoByEmail\"",
                 "grpc_status=\"OK\"", "user_id=\"7\"", "caller_service=\"auth\"", "caller_identity=\"dev_inferred\"",
                 "transport=\"plaintext\"", "duration_ms=");
-        assertThat(traceOf(lines.getFirst())).isEqualTo(TRACE_ID);
-        assertThat(lines.getLast()).contains("grpc_status=\"INTERNAL\"", "reason=\"IllegalStateException\"", "caller_service=\"unverified\"");
-        assertThat(traceOf(lines.getLast())).isNotEqualTo(TRACE_ID);
+        assertThat(traceOf(successfulLine)).isEqualTo(TRACE_ID);
+        assertThat(failedLine).contains("grpc_status=\"INTERNAL\"", "reason=\"IllegalStateException\"", "caller_service=\"unverified\"");
+        assertThat(traceOf(failedLine)).isNotEqualTo(TRACE_ID);
         assertThat(output.getAll()).doesNotContain("secret@example.test", "broken@example.test", "secret-encoded-hash", "secret-db-value");
     }
 
