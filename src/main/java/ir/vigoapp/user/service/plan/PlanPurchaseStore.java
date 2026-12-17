@@ -11,6 +11,7 @@ import ir.vigoapp.user.repository.PlanPurchaseRepository;
 import ir.vigoapp.user.repository.PlanSubscriptionRepository;
 import ir.vigoapp.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,6 +30,13 @@ class PlanPurchaseStore {
     private final PlanSubscriptionRepository subscriptions;
     private final CoachPlanRepository plans;
     private final UserRepository users;
+
+    private boolean assessmentEnabled;
+
+    @Value("${app.assessment.enabled:false}")
+    void setAssessmentEnabled(String enabled) {
+        assessmentEnabled = Boolean.parseBoolean(enabled);
+    }
 
     @Transactional
     public PlanPurchase prepare(long athleteId, long planId, UUID purchaseKey) {
@@ -71,7 +79,11 @@ class PlanPurchaseStore {
         purchase.setQuoteAmount(plan.getPrice());
         purchase.setQuoteCurrency(plan.getCurrency());
         purchase.setQuoteDurationDays(plan.getDurationDays());
-        return purchases.save(purchase);
+        var saved = purchases.save(purchase);
+        if (assessmentEnabled && purchases.saveAssessmentScope(saved.getId()) != 1) {
+            throw ApiException.conflict("ASSESSMENT_SCOPE_UNAVAILABLE");
+        }
+        return saved;
     }
 
     @Transactional

@@ -2,6 +2,7 @@ package ir.vigoapp.user;
 import ir.vigoapp.user.api.*;
 import ir.vigoapp.user.api.plan.PublicCoachPlanController;
 import ir.vigoapp.user.api.plan.PlanPurchaseController;
+import ir.vigoapp.user.api.plan.SubscriptionAssessmentController;
 import ir.vigoapp.user.domain.*;
 import ir.vigoapp.user.dto.Requests;
 import ir.vigoapp.user.dto.Views;
@@ -13,6 +14,8 @@ import ir.vigoapp.user.service.ProfileService;
 import ir.vigoapp.user.service.plan.OwnedCoachPlanService;
 import ir.vigoapp.user.service.plan.PlanPurchaseService;
 import ir.vigoapp.user.service.plan.PublicCoachPlanService;
+import ir.vigoapp.user.service.plan.assessment.AssessmentV1;
+import ir.vigoapp.user.service.plan.assessment.SubscriptionAssessmentService;
 import ir.vigoapp.user.dto.plan.PlanPurchases.Purchase;
 import org.junit.jupiter.api.*;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -35,7 +38,7 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-@WebMvcTest(controllers={UserController.class, CoachPlanManagementController.class, ir.vigoapp.user.api.plan.CoachPlanController.class, PublicCoachPlanController.class, PlanPurchaseController.class},properties={"app.jwt.jwks-uri=https://auth.example.test/jwks","app.jwt.issuer=https://auth.example.test","app.jwt.audience=vigo-api"})
+@WebMvcTest(controllers={UserController.class, CoachPlanManagementController.class, ir.vigoapp.user.api.plan.CoachPlanController.class, PublicCoachPlanController.class, PlanPurchaseController.class, SubscriptionAssessmentController.class},properties={"app.assessment.enabled=true","app.jwt.jwks-uri=https://auth.example.test/jwks","app.jwt.issuer=https://auth.example.test","app.jwt.audience=vigo-api"})
 @Import({SecurityConfig.class,JwtSecurityTest.Keys.class})
 class JwtSecurityTest {
  static final String ISSUER="https://auth.example.test";static final long ID=1L;
@@ -46,6 +49,76 @@ class JwtSecurityTest {
  @MockitoBean OwnedCoachPlanService ownedPlans;
  @MockitoBean PublicCoachPlanService publicPlans;
  @MockitoBean PlanPurchaseService purchases;
+ @MockitoBean SubscriptionAssessmentService assessments;
+
+ @Test void assessmentRoutesBindSignedIdentityAndEnforceRoles() throws Exception {
+  String mine = "/api/v1/users/me/subscriptions/701/assessment";
+  String review = "/api/v1/coaches/me/subscriptions/701/assessment";
+  String athlete = "Bearer " + good("ATHLETE");
+  var questions = AssessmentV1.questions(List.of("WORKOUT"), List.of());
+  var empty = AssessmentV1.view(701, questions, 0, null, Map.of());
+  when(assessments.athlete(ID, 701L)).thenReturn(empty);
+  mvc.perform(get(mine)).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+  mvc.perform(put(mine)).andExpect(status().isUnauthorized());
+  mvc.perform(get(review)).andExpect(status().isUnauthorized());
+  mvc.perform(get(mine).header("Authorization", athlete).header("X-User-Id", "81"))
+     .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+     .andExpect(jsonPath("$.success").value(true)).andExpect(jsonPath("$.code").value("SUCCESS"))
+     .andExpect(jsonPath("$.timestamp").isString()).andExpect(jsonPath("$.messageFa").isString())
+     .andExpect(jsonPath("$.data.subscriptionId").value(701))
+     .andExpect(jsonPath("$.data.status").value("NOT_STARTED")).andExpect(jsonPath("$.data.revision").value(0));
+  mvc.perform(get(review).header("Authorization", athlete)).andExpect(status().isForbidden())
+     .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+  mvc.perform(post(mine).header("Authorization", athlete)).andExpect(status().isForbidden());
+  when(assessments.write(eq(ID), eq(701L), anyMap())).thenAnswer(call ->
+      AssessmentV1.apply(empty, call.getArgument(2), Instant.now()));
+  mvc.perform(put(mine).header("Authorization", athlete).contentType("application/json").content("""
+     {"formVersion":1,"expectedRevision":0,"action":"SAVE_DRAFT","shareWithCoach":false,"answers":{"trainingDays":2}}
+     """)).andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+     .andExpect(jsonPath("$.data.status").value("DRAFT")).andExpect(jsonPath("$.data.revision").value(1));
+  mvc.perform(put(mine).header("Authorization", athlete).contentType("application/json").content("""
+     {"formVersion":1,"expectedRevision":0,"action":"SUBMIT","shareWithCoach":true,"answers":{}}
+     """)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+     .andExpect(jsonPath("$.data[0].field").value("answers.primaryGoal"));
+  String coach = "Bearer " + good("COACH");
+  mvc.perform(get(review).header("Authorization", coach)).andExpect(status().isForbidden());
+  users.findById(ID).orElseThrow().setRole(Role.COACH);
+  var submitted = AssessmentV1.view(701, questions, 2, Instant.parse("2026-12-17T12:01:30Z"),
+          Map.of("primaryGoal", "GENERAL_FITNESS", "experience", "BEGINNER", "limitations", "SKIP", "trainingDays", 2));
+  when(assessments.coach(ID, 701L)).thenReturn(submitted);
+  when(assessments.coach(ID, 702L)).thenThrow(AssessmentV1.notFound());
+  mvc.perform(get(review).header("Authorization", coach)).andExpect(status().isOk())
+     .andExpect(header().string("Cache-Control", "no-store"))
+     .andExpect(jsonPath("$.data.status").value("SUBMITTED")).andExpect(jsonPath("$.data.revision").value(2))
+     .andExpect(jsonPath("$.data.submittedAt").value("2026-12-17T12:01:30Z"));
+  mvc.perform(get(review.replace("701", "702")).header("Authorization", coach)).andExpect(status().isNotFound())
+     .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+  mvc.perform(put(review).header("Authorization", coach)).andExpect(status().isForbidden());
+  mvc.perform(get(mine).header("Authorization", coach)).andExpect(status().isForbidden());
+  mvc.perform(put(mine).header("Authorization", coach)).andExpect(status().isForbidden());
+  verify(assessments).athlete(ID,701L);
+  verify(assessments,times(2)).write(eq(ID),eq(701L),anyMap());
+  verify(assessments).coach(ID,701L);
+  verify(assessments).coach(ID,702L);
+  verifyNoMoreInteractions(assessments);
+ }
+
+ @Test void assessmentRejectsMalformedRequestsBeforeCallingTheService() throws Exception {
+  String path = "/api/v1/users/me/subscriptions/701/assessment";
+  String athlete = "Bearer " + good("ATHLETE");
+  for (String body : List.of("", "null", "[]", "{", "{} {}", "{}" + " ".repeat(8192),
+          "{\"answers\":{\"trainingDays\":3,\"trainingDays\":4}}")) {
+   mvc.perform(put(path).header("Authorization", athlete).contentType("application/json").content(body))
+      .andExpect(status().isBadRequest()).andExpect(header().string("Cache-Control", "no-store"))
+      .andExpect(jsonPath("$.code").value("VALIDATION_FAILED")).andExpect(jsonPath("$.message").value("Validation failed"));
+  }
+  for (String invalidId : List.of("0", "-3", "abc")) {
+   mvc.perform(get(path.replace("701", invalidId)).header("Authorization", athlete))
+      .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+      .andExpect(jsonPath("$.message").value("Validation failed"));
+  }
+  verifyNoInteractions(assessments);
+ }
 
  @Test void purchaseRoutesUseTheAuthenticatedAthleteAndValidateInputs() throws Exception {
   String purchase = "/api/v1/users/me/plans/10/purchase";
