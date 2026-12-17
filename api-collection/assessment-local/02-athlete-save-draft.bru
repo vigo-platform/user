@@ -1,0 +1,46 @@
+meta {
+  name: Athlete: save private draft
+  type: http
+  seq: 2
+}
+
+put {
+  url: http://127.0.0.1:8080/api/v1/users/me/subscriptions/{{process.env.ASSESSMENT_SUBSCRIPTION_ID}}/assessment
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.ASSESSMENT_ATHLETE_TOKEN}}
+}
+
+body:json {
+  {
+    "action": "SAVE_DRAFT",
+    "formVersion": 1,
+    "answers": {
+      "primaryGoal": "GENERAL_FITNESS"
+    },
+    "shareWithCoach": false,
+    "expectedRevision": 0
+  }
+}
+
+tests {
+  test("Expected assessment response", function () {
+    expect(res.getStatus()).to.equal(200);
+    const response = res.getBody();
+    expect(response.success).to.equal(true);
+    expect(response.code).to.equal("SUCCESS");
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    expect(response.data.subscriptionId).to.be.a("number").and.to.be.greaterThan(0);
+    expect(response.data.formVersion).to.equal(1);
+    expect(response.data.status).to.equal("DRAFT");
+    expect(response.data.revision).to.equal(1);
+    expect(response.data.answers.primaryGoal).to.equal("GENERAL_FITNESS");
+  });
+}
+
+docs {
+  LOCAL ONLY. See README.md for the synthetic fixture and required environment variables.
+}
