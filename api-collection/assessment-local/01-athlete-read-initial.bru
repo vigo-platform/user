@@ -1,0 +1,35 @@
+meta {
+  name: Athlete: read initial assessment
+  type: http
+  seq: 1
+}
+
+get {
+  url: http://127.0.0.1:8080/api/v1/users/me/subscriptions/{{process.env.ASSESSMENT_SUBSCRIPTION_ID}}/assessment
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.ASSESSMENT_ATHLETE_TOKEN}}
+}
+
+tests {
+  test("Expected assessment response", function () {
+    expect(res.getStatus()).to.equal(200);
+    const response = res.getBody();
+    expect(response.success).to.equal(true);
+    expect(response.code).to.equal("SUCCESS");
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    expect(response.data.subscriptionId).to.be.a("number").and.to.be.greaterThan(0);
+    expect(response.data.formVersion).to.equal(1);
+    expect(response.data.status).to.equal("NOT_STARTED");
+    expect(response.data.revision).to.equal(0);
+    expect(response.data.questions.map(q => q.code)).to.include.members(["primaryGoal", "experience", "limitations", "trainingDays", "homeEquipment", "progressFocus"]);
+    expect(response.data.requiredCount).to.equal(5);
+  });
+}
+
+docs {
+  LOCAL ONLY. See README.md for the synthetic fixture and required environment variables.
+}

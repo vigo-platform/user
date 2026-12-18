@@ -1,4 +1,5 @@
 package ir.vigoapp.user.security;
+import ir.vigoapp.user.api.plan.SubscriptionAssessmentController;
 import ir.vigoapp.user.api.plan.SubscriptionProgramUploadController;
 import ir.vigoapp.user.domain.*;
 import ir.vigoapp.user.dto.Envelope;
@@ -59,6 +60,11 @@ public class SecurityConfig {
    .authorizeHttpRequests(a->{
     if("true".equalsIgnoreCase(environment.getProperty("app.subscription-program-upload.enabled")))
      a.requestMatchers(POST,SubscriptionProgramUploadController.PATH).hasRole("COACH");
+    if ("true".equalsIgnoreCase(environment.getProperty("app.assessment.enabled"))) {
+     a.requestMatchers(GET,SubscriptionAssessmentController.ATHLETE_PATH).hasRole("ATHLETE")
+      .requestMatchers(PUT,SubscriptionAssessmentController.ATHLETE_PATH).hasRole("ATHLETE")
+      .requestMatchers(GET,SubscriptionAssessmentController.COACH_PATH).hasRole("COACH");
+    }
     a
     // Anonymous coach applications: the only intentionally unauthenticated write path.
     .requestMatchers(POST,"/api/v1/coaches/applications").permitAll()

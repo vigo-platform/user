@@ -1,0 +1,50 @@
+meta {
+  name: Athlete: retry identical submission
+  type: http
+  seq: 6
+}
+
+put {
+  url: http://127.0.0.1:8080/api/v1/users/me/subscriptions/{{process.env.ASSESSMENT_SUBSCRIPTION_ID}}/assessment
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.ASSESSMENT_ATHLETE_TOKEN}}
+}
+
+body:json {
+  {
+    "action": "SUBMIT",
+    "formVersion": 1,
+    "answers": {
+      "primaryGoal": "GENERAL_FITNESS",
+      "experience": "BEGINNER",
+      "limitations": "SKIP",
+      "trainingDays": 3,
+      "homeEquipment": "BASIC"
+    },
+    "shareWithCoach": true,
+    "expectedRevision": 1
+  }
+}
+
+tests {
+  test("Expected assessment response", function () {
+    expect(res.getStatus()).to.equal(200);
+    const response = res.getBody();
+    expect(response.success).to.equal(true);
+    expect(response.code).to.equal("SUCCESS");
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    expect(response.data.subscriptionId).to.be.a("number").and.to.be.greaterThan(0);
+    expect(response.data.formVersion).to.equal(1);
+    expect(response.data.status).to.equal("SUBMITTED");
+    expect(response.data.revision).to.equal(2);
+    expect(response.data.answeredRequiredCount).to.equal(response.data.requiredCount);
+  });
+}
+
+docs {
+  LOCAL ONLY. See README.md for the synthetic fixture and required environment variables.
+}

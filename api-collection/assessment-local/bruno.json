@@ -1,0 +1,11 @@
+{
+  "version": "1",
+  "name": "Vigo Athlete Assessment (LOCAL ONLY)",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git",
+    ".env",
+    "environments"
+  ]
+}

@@ -39,6 +39,7 @@ import org.springframework.transaction.interceptor.TransactionInterceptor;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -49,6 +50,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
+import tools.jackson.databind.json.JsonMapper;
 
 class PlanPurchaseFlowTest {
     private static EmbeddedPostgres postgres;
@@ -61,7 +63,9 @@ class PlanPurchaseFlowTest {
     private static final long SECOND_COACH_PLAN = 12;
 
     private OrderClient orders;
+    private PlanPurchaseStore store;
     private PlanPurchaseService purchases;
+    private SubscriptionAssessmentService assessments;
 
     @BeforeAll
     static void start() throws Exception {
@@ -114,7 +118,8 @@ class PlanPurchaseFlowTest {
                         repositories.getRepository(CoachAthleteRepository.class),
                         repositories.getRepository(AthleteInvitationRepository.class))));
         orders = mock(OrderClient.class);
-        purchases = transactional(new PlanPurchaseService(store, orders, subscriptions));
+        purchases = transactional(new PlanPurchaseService(transactional(store), orders, subscriptions));
+        assessments = transactional(new SubscriptionAssessmentService(db, JsonMapper.builder().build()));
     }
 
     @Test
@@ -139,6 +144,7 @@ class PlanPurchaseFlowTest {
         assertThat(purchases.purchase(ATHLETE, PLAN, key)).isEqualTo(result);
         verify(orders, times(2)).create(any());
         assertThat(db.queryForObject("select count(*) from plan_subscriptions", Long.class)).isZero();
+        assertThat(db.queryForObject("select count(*) from plan_purchase_assessment_scopes", Long.class)).isZero();
 
         var settledAt = Instant.now().minusSeconds(10).truncatedTo(ChronoUnit.SECONDS);
         assertThatThrownBy(() -> purchases.activate(reference.get(), 9002, settledAt))
@@ -260,6 +266,133 @@ class PlanPurchaseFlowTest {
                 insert into plan_subscriptions (plan_id, coach_id, athlete_id, status, starts_at, ends_at, created_at, updated_at)
                 values (?, ?, ?, 'ACTIVE', now() - interval '1 day', now() + interval '29 days', now(), now())
                 """, coachId == 3 ? PLAN : SECOND_COACH_PLAN, coachId, athleteId);
+    }
+
+    @Test
+    void assessmentUsesThePurchasedSelectionAndKeepsDraftsPrivate() {
+        store.setAssessmentEnabled("true");
+        includeWorkout(PLAN);
+        db.update("insert into coach_plan_features(plan_id,feature_id) select 10,id from plan_feature_catalog where code='HOME_WORKOUT_ADAPTATION'");
+        when(orders.create(any())).thenReturn(9901L);
+        var key = UUID.randomUUID();
+        purchases.purchase(ATHLETE, PLAN, key);
+        // A coach edit between checkout and settlement must not change the quoted questions.
+        db.update("delete from coach_plan_includes where plan_id=10");
+        db.update("delete from coach_plan_features where plan_id=10");
+        purchases.purchase(ATHLETE, PLAN, key);
+        assertThat(db.queryForObject("select count(*) from plan_purchase_assessment_scopes", Long.class)).isEqualTo(1);
+        assertThat(purchases.list(ATHLETE, true, 0, 20).content()).isEmpty();
+        var settledAt = Instant.now().minusSeconds(5);
+        assertThatThrownBy(() -> purchases.activate(referenceOf(ATHLETE, PLAN), 9999L, settledAt))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code).isEqualTo("ORDER_ID_MISMATCH"));
+        assertThat(purchases.list(ATHLETE, true, 0, 20).content()).isEmpty();
+        purchases.activate(referenceOf(ATHLETE, PLAN), 9901L, settledAt);
+        long id = subscriptionId(ATHLETE, PLAN);
+        var empty = assessments.athlete(ATHLETE, id);
+        assertThat(empty.status()).isEqualTo("NOT_STARTED");
+        assertThat(empty.questions()).extracting(q -> q.code()).contains("trainingDays", "homeEquipment");
+        assertThat(db.queryForObject("select count(*) from subscription_assessments", Long.class)).isZero();
+        assertThatThrownBy(() -> assessments.athlete(OTHER_ATHLETE, id)).hasMessage("NOT_FOUND");
+        var save = AssessmentChecks.request(0, false, Map.of("trainingDays", 3));
+        assertThatThrownBy(() -> assessments.write(OTHER_ATHLETE, id, save)).hasMessage("NOT_FOUND");
+        assertThat(assessments.write(ATHLETE, id, save).revision()).isEqualTo(1);
+        assertThatThrownBy(() -> assessments.coach(3, id)).hasMessage("NOT_FOUND");
+
+        var send = AssessmentChecks.request(1, true, Map.of("primaryGoal","STRENGTH",
+                "experience","BEGINNER","limitations","SKIP","trainingDays",3,"homeEquipment","BASIC"));
+        assertThat(assessments.write(ATHLETE, id, send).revision()).isEqualTo(2);
+        assertThat(assessments.write(ATHLETE, id, send).revision()).isEqualTo(2);
+        assertThat(assessments.coach(3, id).answers()).isEqualTo(send.get("answers"));
+        assertThatThrownBy(() -> assessments.coach(SECOND_COACH, id)).hasMessage("NOT_FOUND");
+        db.update("update coach_profiles set status='PENDING' where user_id=3");
+        assertThatThrownBy(() -> assessments.coach(3, id)).hasMessage("NOT_FOUND");
+        db.update("update coach_profiles set status='APPROVED' where user_id=3");
+
+        includeWorkout(11);
+        when(orders.create(any())).thenReturn(9902L);
+        purchases.purchase(ATHLETE, 11, UUID.randomUUID());
+        purchases.activate(referenceOf(ATHLETE, 11), 9902L, settledAt);
+        long secondPlan = subscriptionId(ATHLETE, 11);
+        assertThat(assessments.athlete(ATHLETE, secondPlan).status()).isEqualTo("NOT_STARTED");
+        assertThatThrownBy(() -> assessments.coach(3, secondPlan)).hasMessage("NOT_FOUND");
+        assertThatThrownBy(() -> assessments.write(ATHLETE, id, AssessmentChecks.with(send,
+                "answers", Map.of("primaryGoal","OTHER","experience","BEGINNER","limitations","NO",
+                        "trainingDays",2,"homeEquipment","NONE")))).hasMessage("ASSESSMENT_REVISION_CONFLICT");
+        db.update("update plan_subscriptions set starts_at=now()+interval '1 minute' where id=?", id);
+        assertThatThrownBy(() -> assessments.athlete(ATHLETE, id)).hasMessage("SUBSCRIPTION_NOT_ACTIVE");
+        assertThatThrownBy(() -> assessments.coach(3, id)).hasMessage("NOT_FOUND");
+        db.update("update plan_subscriptions set starts_at=now()-interval '1 minute', ends_at=now() where id=?", id);
+        assertThatThrownBy(() -> assessments.athlete(ATHLETE, id)).hasMessage("SUBSCRIPTION_NOT_ACTIVE");
+        assertThatThrownBy(() -> assessments.coach(3, id)).hasMessage("NOT_FOUND");
+        db.update("update plan_subscriptions set ends_at=now()+interval '1 day' where id=?", id);
+        db.update("update plan_subscriptions set status='CANCELLED' where id=?", id);
+        assertThatThrownBy(() -> assessments.coach(3, id)).hasMessage("NOT_FOUND");
+        assertThatThrownBy(() -> assessments.write(ATHLETE, id, send)).hasMessage("SUBSCRIPTION_NOT_ACTIVE");
+    }
+
+    @Test
+    void assessmentNeverCreatesASnapshotForAPreviousPurchase() {
+        when(orders.create(any())).thenReturn(9910L);
+        var key = UUID.randomUUID();
+        purchases.purchase(ATHLETE, PLAN, key);
+        includeWorkout(PLAN);
+        store.setAssessmentEnabled("true");
+        purchases.purchase(ATHLETE, PLAN, key);
+        purchases.activate(referenceOf(ATHLETE, PLAN), 9910L, Instant.now().minusSeconds(5));
+        long id = subscriptionId(ATHLETE, PLAN);
+        assertThatThrownBy(() -> assessments.athlete(ATHLETE, id)).hasMessage("ASSESSMENT_SCOPE_UNAVAILABLE");
+        assertThatThrownBy(() -> assessments.write(ATHLETE, id, AssessmentChecks.request(0, false, Map.of())))
+                .hasMessage("ASSESSMENT_SCOPE_UNAVAILABLE");
+        assertThatThrownBy(() -> assessments.coach(3, id)).hasMessage("NOT_FOUND");
+        assertThat(db.queryForObject("select count(*) from plan_purchase_assessment_scopes", Long.class)).isZero();
+    }
+
+    @Test
+    void concurrentAssessmentWritesAllowOnlyOneChangePerRevision() throws Exception {
+        store.setAssessmentEnabled("true");
+        includeWorkout(PLAN);
+        when(orders.create(any())).thenReturn(9920L);
+        purchases.purchase(ATHLETE, PLAN, UUID.randomUUID());
+        purchases.activate(referenceOf(ATHLETE, PLAN), 9920L, Instant.now().minusSeconds(5));
+        long id = subscriptionId(ATHLETE, PLAN);
+
+        Map<String, Object> initial = AssessmentChecks.request(0, false, Map.of("trainingDays", 3));
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var readyForFirstSave = new CountDownLatch(2);
+            var first = pool.submit(() -> writeAssessmentTogether(readyForFirstSave, id, initial));
+            var retry = pool.submit(() -> writeAssessmentTogether(readyForFirstSave, id, initial));
+            assertThat(List.of(first.get(15, TimeUnit.SECONDS), retry.get(15, TimeUnit.SECONDS)))
+                    .containsExactly("revision 1", "revision 1");
+            var readyForEdits = new CountDownLatch(2);
+            var edit = pool.submit(() -> writeAssessmentTogether(readyForEdits, id,
+                    AssessmentChecks.request(1, false, Map.of("trainingDays", 4))));
+            var competing = pool.submit(() -> writeAssessmentTogether(readyForEdits, id,
+                    AssessmentChecks.request(1, false, Map.of("trainingDays", 5))));
+            assertThat(List.of(edit.get(15, TimeUnit.SECONDS), competing.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder("revision 2", "ASSESSMENT_REVISION_CONFLICT");
+        }
+        assertThat(assessments.athlete(ATHLETE, id).revision()).isEqualTo(2);
+        assertThat(db.queryForObject("select count(*) from subscription_assessments", Long.class)).isEqualTo(1);
+    }
+
+    private String writeAssessmentTogether(CountDownLatch ready, long id, Map<String, Object> body)
+            throws InterruptedException {
+        ready.countDown();
+        assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+        try {
+            return "revision " + assessments.write(ATHLETE, id, body).revision();
+        } catch (Problem error) {
+            return error.getMessage();
+        }
+    }
+
+    private void includeWorkout(long plan) {
+        db.update("insert into coach_plan_includes(plan_id,include_id) select ?,id from plan_include_catalog where code='WORKOUT'", plan);
+    }
+
+    private long subscriptionId(long athlete, long plan) {
+        return db.queryForObject("select subscription_id from plan_purchases where athlete_id=? and plan_id=?",
+                Long.class, athlete, plan);
     }
 
     private long referenceOf(long athleteId, long planId) {
