@@ -1,0 +1,21 @@
+meta {
+  name: Lookup athlete
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{base_url}}/api/v1/coaches/me/athletes/lookup
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+body:json {
+  {
+    "email": "athlete@example.test"
+  }
+}

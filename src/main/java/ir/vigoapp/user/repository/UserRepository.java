@@ -5,6 +5,13 @@ import org.springframework.data.repository.query.Param;
 import jakarta.persistence.LockModeType;
 import java.util.*;
 public interface UserRepository extends JpaRepository<UserAccount,Long>, JpaSpecificationExecutor<UserAccount> {
+ // Serialize registration and roster writes even when the account does not exist yet.
+ @Query(value="select 1 from pg_advisory_xact_lock(hashtextextended(:email, 0))", nativeQuery=true)
+ int serializeEmail(@Param("email") String email);
+
+ @Lock(LockModeType.PESSIMISTIC_WRITE)
+ Optional<UserAccount> findForUpdateByEmail(String email);
+
  Optional<UserAccount> findByEmail(String email);
  Optional<UserAccount> findByPhone(String phone);
  boolean existsByEmail(String email);

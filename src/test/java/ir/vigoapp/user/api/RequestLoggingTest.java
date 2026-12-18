@@ -84,6 +84,9 @@ class RequestLoggingTest {
     @Autowired GrpcServerLifecycle grpc;
     @Autowired ApplicationContext context;
     @MockitoBean UserRepository users;
+    @MockitoBean ir.vigoapp.user.repository.athlete.CoachAthleteRepository athletes;
+    @MockitoBean ir.vigoapp.user.repository.athlete.AthleteInvitationRepository athleteInvitations;
+    @MockitoBean ir.vigoapp.user.repository.athlete.CoachLinkGrantRepository grants;
     @MockitoBean CoachApplicationRepository coachApplications;
     @MockitoBean CoachApplicationTokenRepository coachApplicationTokens;
     @MockitoBean CoachInvitationRepository coachInvitations;

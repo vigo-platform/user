@@ -19,7 +19,7 @@ class ProfileServiceTest {
  UserRepository users=mock(UserRepository.class);CoachRepository coaches=mock(CoachRepository.class);OutboxWriter events=mock(OutboxWriter.class);
  CoachPlanRepository plans=mock(CoachPlanRepository.class);
  ProfileService service=new ProfileService(users,coaches,events,JsonMapper.builder().findAndAddModules().build(),plans,
-  mock(PublicCoachPlanService.class));
+  mock(PublicCoachPlanService.class), mock(ir.vigoapp.user.repository.athlete.CoachLinkGrantRepository.class));
  UserAccount u;CoachProfile c;long admin=2L;
  @BeforeEach void init(){u=new UserAccount();u.setId(1L);u.setDisplayName("Test Athlete");c=new CoachProfile();c.setUser(u);c.setUserId(u.getId());c.setDisplayName("Test Coach");c.setSpecialties("[\"fitness\"]");c.setBio("A synthetic biography long enough.");
   when(users.lock(u.getId())).thenReturn(Optional.of(u));when(coaches.findByUserId(u.getId())).thenReturn(Optional.of(c));}

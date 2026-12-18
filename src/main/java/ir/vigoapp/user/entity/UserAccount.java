@@ -23,6 +23,8 @@ public class UserAccount {
  @Column(name="password_hash",nullable=false,length=2048) private String passwordHash;
  public void replacePassword(String encoded) { passwordHash=encoded; }
  @Column(name="display_name",nullable=false,length=121) private String displayName;
+ @Column(name="first_name",length=60) private String firstName;
+ @Column(name="last_name",length=60) private String lastName;
  @Column(name="avatar_url") private String avatarUrl;
  @Column(name="birth_date") private LocalDate birthDate;
  @Enumerated(EnumType.STRING) private Gender gender;

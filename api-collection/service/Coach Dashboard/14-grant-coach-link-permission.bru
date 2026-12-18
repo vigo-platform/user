@@ -1,0 +1,25 @@
+meta {
+  name: Grant coach link permission
+  type: http
+  seq: 14
+}
+
+put {
+  url: {{base_url}}/api/v1/users/me
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+body:json {
+  {
+    "displayName": "Synthetic Athlete",
+    "avatarUrl": null,
+    "birthDate": null,
+    "gender": null,
+    "grantCoachId": 2
+  }
+}

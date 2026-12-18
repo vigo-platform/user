@@ -84,6 +84,15 @@ public class SecurityConfig {
     .requestMatchers(GET,"/api/v1/users/me/subscriptions/{subscription_id}/program/download-url").hasRole("ATHLETE")
     .requestMatchers(GET,"/api/v1/admin/coaches/applications","/api/v1/admin/coaches/applications/{application_id}").hasRole("ADMIN")
     .requestMatchers(POST,"/api/v1/admin/coaches/applications/{application_id}/approve","/api/v1/admin/coaches/applications/{application_id}/reject").hasRole("ADMIN")
+    .requestMatchers(GET,"/api/v1/coaches/me/athletes","/api/v1/coaches/me/athletes/{athleteId}",
+     "/api/v1/coaches/me/athletes/{athleteId}/invitations","/api/v1/coaches/me/athlete-invitations",
+     "/api/v1/coaches/me/athlete-invitations/{invitationId}").hasRole("COACH")
+    .requestMatchers(POST,"/api/v1/coaches/me/athletes/lookup","/api/v1/coaches/me/athletes",
+     "/api/v1/coaches/me/athletes/{athleteId}/restore","/api/v1/coaches/me/athletes/{athleteId}/invitations",
+     "/api/v1/coaches/me/athlete-invitations/{invitationId}/resend",
+     "/api/v1/coaches/me/athlete-invitations/{invitationId}/revoke").hasRole("COACH")
+    .requestMatchers(PATCH,"/api/v1/coaches/me/athletes/{athleteId}").hasRole("COACH")
+    .requestMatchers(DELETE,"/api/v1/coaches/me/athletes/{athleteId}").hasRole("COACH")
     // Coaches manage their own plans.
     .requestMatchers(GET,"/api/v1/coaches/me/plans","/api/v1/coaches/me/plan/form-options",
      "/api/v1/coaches/me/plan/form-options/features/{id}").authenticated()
