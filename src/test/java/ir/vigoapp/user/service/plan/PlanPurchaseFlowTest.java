@@ -18,10 +18,13 @@ import ir.vigoapp.user.repository.CoachPlanRepository;
 import ir.vigoapp.user.repository.PlanSubscriptionRepository;
 import ir.vigoapp.user.repository.PlanPurchaseRepository;
 import ir.vigoapp.user.repository.UserRepository;
-import ir.vigoapp.user.service.CredentialService;
-import ir.vigoapp.user.repository.athlete.CoachAthleteRepository;
 import ir.vigoapp.user.repository.athlete.AthleteInvitationRepository;
+import ir.vigoapp.user.repository.athlete.CoachAthleteRepository;
+import ir.vigoapp.user.service.CredentialService;
 import ir.vigoapp.user.service.athlete.PurchaseRoster;
+import ir.vigoapp.user.service.plan.assessment.AssessmentChecks;
+import ir.vigoapp.user.service.plan.assessment.AssessmentV1.Problem;
+import ir.vigoapp.user.service.plan.assessment.SubscriptionAssessmentService;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -36,6 +39,7 @@ import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -50,7 +54,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
-import tools.jackson.databind.json.JsonMapper;
 
 class PlanPurchaseFlowTest {
     private static EmbeddedPostgres postgres;
@@ -113,10 +116,11 @@ class PlanPurchaseFlowTest {
         var emf = entityManagerFactory.getObject();
         var repositories = new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(emf));
         var subscriptions = repositories.getRepository(PlanSubscriptionRepository.class);
-        var store = transactional(new PlanPurchaseStore(repositories.getRepository(PlanPurchaseRepository.class), subscriptions, repositories.getRepository(CoachPlanRepository.class),
-                repositories.getRepository(UserRepository.class), new PurchaseRoster(
-                        repositories.getRepository(CoachAthleteRepository.class),
-                        repositories.getRepository(AthleteInvitationRepository.class))));
+        var roster = new PurchaseRoster(repositories.getRepository(CoachAthleteRepository.class),
+                repositories.getRepository(AthleteInvitationRepository.class));
+        store = new PlanPurchaseStore(repositories.getRepository(PlanPurchaseRepository.class), subscriptions,
+                repositories.getRepository(CoachPlanRepository.class), repositories.getRepository(UserRepository.class),
+                roster);
         orders = mock(OrderClient.class);
         purchases = transactional(new PlanPurchaseService(transactional(store), orders, subscriptions));
         assessments = transactional(new SubscriptionAssessmentService(db, JsonMapper.builder().build()));
@@ -401,7 +405,8 @@ class PlanPurchaseFlowTest {
     }
 
     @Test
-    void historyCombinesExpiredAndCancelledRegardlessOfPlanArchiveStatus() {        db.update("update coach_plans set is_archived = true where id = 11");
+    void historyCombinesExpiredAndCancelledRegardlessOfPlanArchiveStatus() {
+        db.update("update coach_plans set is_archived = true where id = 11");
         db.update("""
                 insert into plan_subscriptions (plan_id, coach_id, athlete_id, status, starts_at, ends_at, created_at, updated_at)
                 values (11, 3, 1, 'ACTIVE', now() - interval '20 days', now() - interval '10 days', now(), now()),

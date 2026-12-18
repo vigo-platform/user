@@ -1,4 +1,3 @@
--- Provisional version. Recheck the target branch and Flyway history before applying.
 -- Capture only server-owned catalogue codes. Legacy purchases have no trusted snapshot.
 CREATE TABLE plan_purchase_assessment_scopes (
     purchase_id bigint PRIMARY KEY REFERENCES plan_purchases(id) ON DELETE CASCADE,

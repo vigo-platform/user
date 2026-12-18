@@ -4,7 +4,7 @@ SCRUM-155–158. Companion to [User PR #18](https://github.com/vigo-platform/use
 The existing `service` collection is not changed. Open this directory as its own Bruno collection. All requests are deliberately pinned to `http://127.0.0.1:8080` (local Gateway). Do NOT point them at production or a proxy/tunnel that forwards to production. No requests are run by importing the collection.
 
 ## Preconditions
-- Disposable local stack and PostgreSQL; coordinated V22 migration and runtime grants; User built from the assessment branch with `APP_ASSESSMENT_ENABLED=true`; local Gateway on port 8080.
+- Disposable local stack and PostgreSQL; migrations through V25 and runtime grants; User with `APP_ASSESSMENT_ENABLED=true`; local Gateway on port 8080.
 - A fresh, active paid subscription created **after** enabling capture, for a synthetic athlete and approved coach, with `WORKOUT`, `HOME_WORKOUT_ADAPTATION`, and `PROGRESS_TRACKING` selected at checkout. In this fixture, `progressFocus` is optional and `homeEquipment` is required. Old or invitation-only records are not eligible. Use an authorized synthetic settlement or the local test payment flow, never a production order.
 - Set the following values in an **untracked** collection-local `.env` or private process environment before opening/running Bruno. Never commit or share tokens. Obtain short-lived tokens from the local Auth service. No secrets or real health records are included.
 

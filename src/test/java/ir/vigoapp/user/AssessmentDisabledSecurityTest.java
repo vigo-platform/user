@@ -27,7 +27,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(SubscriptionAssessmentController.class)
+@WebMvcTest(controllers = SubscriptionAssessmentController.class, properties = "app.assessment.enabled=false")
 @Import(SecurityConfig.class)
 class AssessmentDisabledSecurityTest {
     @Autowired MockMvc mvc;
@@ -37,7 +37,7 @@ class AssessmentDisabledSecurityTest {
     @MockitoBean SubscriptionAssessmentService assessments;
 
     @Test
-    void defaultConfigurationDoesNotRegisterOrAuthorizeAssessmentRoutes() throws Exception {
+    void disabledAssessmentDoesNotRegisterOrAuthorizeRoutes() throws Exception {
         assertThat(context.getBeansOfType(SubscriptionAssessmentController.class)).isEmpty();
         var user = new UserAccount();
         user.setRole(Role.ATHLETE);
