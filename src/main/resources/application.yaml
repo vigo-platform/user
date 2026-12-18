@@ -77,6 +77,9 @@ app:
     certificate: ${ORDER_GRPC_TLS_CERTIFICATE:}
     private-key: ${ORDER_GRPC_TLS_PRIVATE_KEY:}
     trust-certificate: ${ORDER_GRPC_TLS_TRUST_CERTIFICATE:}
+  athlete-invitations:
+    # Optional legacy key; new deployments generate and persist their own key.
+    hmac-key: ${ATHLETE_INVITATION_HMAC_KEY:}
   coach-applications:
     # Invitations are single-use and email-bound; registration after this window
     # creates a normal ATHLETE account instead of a COACH.
@@ -113,5 +116,8 @@ management:
           include: livenessState
 
 logging:
+  level:
+    # KafkaTemplate debug/trace messages may include the invitation payload.
+    org.springframework.kafka.core.KafkaTemplate: INFO
   pattern:
     correlation: "%correlationId"

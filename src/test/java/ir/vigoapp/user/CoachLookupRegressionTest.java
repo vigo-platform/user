@@ -88,7 +88,7 @@ class CoachLookupRegressionTest {
   }
   @Bean ProfileService profiles(UserRepository users,CoachRepository coaches,ObjectMapper json,CoachPlanRepository plans,
     PublicCoachPlanService publicPlans) {
-   return new ProfileService(users,coaches,mock(OutboxWriter.class),json,plans,publicPlans);
+   return new ProfileService(users,coaches,mock(OutboxWriter.class),json,plans,publicPlans,mock(ir.vigoapp.user.repository.athlete.CoachLinkGrantRepository.class));
   }
  }
  @Autowired ProfileService profiles;

@@ -27,7 +27,9 @@ public class Errors {
     .addKeyValue("path",request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE))
     .log("User API request rejected by an account or coach policy.");
   }
-  return ResponseEntity.status(e.status).body(Envelope.error(e.code,e.getMessage(),e.persian,null));
+  var data=e instanceof ir.vigoapp.user.service.athlete.DuplicateAthlete duplicate
+    ? Map.of("athleteId",duplicate.athleteId) : null;
+  return ResponseEntity.status(e.status).body(Envelope.error(e.code,e.getMessage(),e.persian,data));
  }
  @ExceptionHandler(MethodArgumentNotValidException.class) ResponseEntity<?> validation(MethodArgumentNotValidException e) {
   var issues=e.getBindingResult().getFieldErrors().stream().map(f->new FieldIssue(f.getField(),"INVALID_FORMAT","Invalid field value","مقدار فیلد نامعتبر است")).toList();

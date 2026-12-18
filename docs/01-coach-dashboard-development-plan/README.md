@@ -32,7 +32,7 @@ Only `FOUND` and `NOT_FOUND` set `canBeAdded=true`. Only `FOUND` returns a permi
 }
 ```
 
-Show “Connected · no invitation needed” for this result. Only render a code when the response contains a newly issued one. For a new invite return `invitationSent=false`, `invitationResult=QUEUED` and `invitation.deliveryStatus=QUEUED`. Refresh detail for `SENT`, `FAILED` or `UNKNOWN`. Set `invitationSent=true` only on confirmed SMTP acceptance. Queueing alone gives no delivery guarantee.
+Show “Connected · no invitation needed” for this result. Only render a code when the response contains a newly issued one. For a new invite return `invitationSent=false`, `invitationResult=QUEUED` and `invitation.deliveryStatus=QUEUED`. Notification currently emits no delivery receipt. User retains `QUEUED` and a null `sentAt`; it does not claim delivery or wait for an acknowledgment. Confirmed delivery statuses are deferred.
 
 ## 2. Signup and acceptance
 
@@ -61,7 +61,7 @@ Auth’s `RegistrationService.complete` calls `UserGrpcEndpoint.createUser`. In 
 
 ## 3. PostgreSQL and JPA
 
-Flyway currently ends at V21. Use V22 for roster and permissions, V23 for invitations and sessions. Use `BIGINT` identity keys, UTC `timestamptz`, audit timestamps and Lombok entities with `@Version`. Here `?` marks nullable columns.
+Flyway currently ends at V21. Use V22 for roster and permissions, V23 for invitations, and V24 for the durable HMAC key. Acceptance sessions are deferred. Use `BIGINT` identity keys, UTC `timestamptz`, audit timestamps and Lombok entities with `@Version`. Here `?` marks nullable columns.
 
 | New entity and table | Main columns and foreign keys |
 |---|---|
@@ -84,7 +84,7 @@ One coach owns many rows. A row links to zero or one user and has many historica
 
 **Invitation lifecycle.** Issue a random five-character uppercase alphanumeric code for 72 hours. Show it only on issuance or resend. Resending a pending invite rotates the code, increments the generation, renews expiry and cancels sessions. Revoke cancels pending only. After expiry or revocation issue a new ID. Recheck the account before every send. If already eligible, commit the link, close the obsolete invite, then return `409` for the redundant send and refetch the row.
 
-**Delivery.** Write `AthleteInvitationRequested` with the transaction via `OutboxWriter`. Use an internal UUID for its event stream and encrypt mail-only data for Notification. Deduplicate by invitation and generation. A proposed `AthleteInvitationDeliveryReported` event updates only the matching generation. On late confirmation, rerun matching against the verified signup and its consent. Ignore stale callbacks.
+**Delivery.** Stage `AthleteInvitationRequested` in the same transaction via the existing `OutboxWriter`. The relay publishes to `user.events` with producer `user-service`, event version 1 and the invitation stream UUID as Kafka key. Send exactly `invitation_id`, `generation`, `email`, `code` and `expires_at` in the JSON data, without application-level encryption. Notification owns SMTP, retry and deduplication by invitation/generation. Do not log the code. Keep only the HMAC of the code in the invitation row. V24 stores a randomly initialized 32-byte signing key shared by User replicas; no new environment variable is required. If a valid legacy `ATHLETE_INVITATION_HMAC_KEY` is already configured, retain it for the first issuance after migration to import it. No delivery receipt is implemented; any signup flow dependent on confirmed send is deferred.
 
 **Concurrent requests.** Serialize signup and add by normalized email before lookup, then lock account, roster, invitation and session in order. Never wait for SMTP or Auth under a DB lock. Use `EXPIRED` for timed-out sessions and `CANCELLED` for invalidated ones.
 
@@ -97,7 +97,7 @@ One coach owns many rows. A row links to zero or one user and has many historica
 | PR | Implement | Ready when |
 |---|---|---|
 | 1 · Roster | V22, grants, lookup, add without sending, list, detail, edit, archive and restore. Backfill one row per existing live subscription pair with a repeatable insert. | Two simultaneous adds produce one row. Another coach gets `404`. Existing athletes need no code. |
-| 2 · Mail | V23, create with invite, outbox, Notification handler and receipts, histories, resend and revoke. | A failed send is visible. An old code or delayed receipt cannot reactivate a replaced invite. |
+| 2 · Mail | V23–V24, create with invite, outbox, Notification handler, histories, resend and revoke. | Queue atomically; an old code cannot reactivate a replaced invite. Notification handles email retries; receipts are deferred. |
 | 3 · Signup | Wire `AthleteLinkService` to verified signup, saved consent and late receipts. Add the dashboard refresh. | Ordinary signup links A and B only. Concurrent creation leaves no duplicate. |
 | 4 · Acceptance | Add private Auth challenge and password-proof operations. User verifies a short-lived Auth proof, reuses account creation inside the final transaction and saves the result for retries. | Only the session changes at OTP. Test the direct A/B/C case, wrong password, archive, parallel completions and lost responses. |
 | 5 · Settlement and release | Integrate settlement, reconcile historical pairs again, update Bruno and enable writes after end-to-end checks. | Replayed payments preserve the row. Another coach’s live subscription still blocks purchase. |

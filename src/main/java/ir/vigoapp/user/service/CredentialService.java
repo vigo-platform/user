@@ -35,7 +35,13 @@ public class CredentialService {
   String phone=r.hasPhone()?Identifiers.phone(r.getPhone()):null;
   if(email==null&&phone==null)throw new IllegalArgumentException("Identifier required");
   Identifiers.hash(r.getPasswordHash());
-  var u=new UserAccount();u.setEmail(email);u.setPhone(phone);u.setDisplayName(Identifiers.name(r.getFirstName())+" "+Identifiers.name(r.getLastName()));u.replacePassword(r.getPasswordHash());
+  var u=new UserAccount();
+  u.setEmail(email);u.setPhone(phone);
+  u.setFirstName(Identifiers.name(r.getFirstName()));
+  u.setLastName(Identifiers.name(r.getLastName()));
+  u.setDisplayName(u.getFirstName()+" "+u.getLastName());
+  u.replacePassword(r.getPasswordHash());
+  if(email!=null)users.serializeEmail(email);
   // Approved D5: restricted Auth CreateUser attests email OTP was verified before signup.
   // Phone verification is not attested by this contract and remains false.
   u.setEmailVerified(email!=null);
