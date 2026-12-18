@@ -37,6 +37,9 @@ class CredentialServiceTest {
   ArgumentCaptor<UserAccount> capture=ArgumentCaptor.forClass(UserAccount.class);verify(users).saveAndFlush(capture.capture());
   assertThat(capture.getValue().passwordHash()).isEqualTo(encoded);assertThat(capture.getValue().toString()).doesNotContain(encoded);
   assertThat(capture.getValue().getId()).isEqualTo(4L);
+  assertThat(capture.getValue().getFirstName()).isEqualTo("A");
+  assertThat(capture.getValue().getLastName()).isEqualTo("B");
+  verify(users).serializeEmail("a@example.com");
   verify(events).emit(eq(capture.getValue()),eq("UserRegistered"),argThat(data->capture.getValue().getId().equals(data.get("user_id"))));
  }
  @Test void phoneOnlySignupDoesNotInventVerifiedEmailOrPhone(){

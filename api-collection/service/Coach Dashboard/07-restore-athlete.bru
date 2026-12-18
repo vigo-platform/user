@@ -1,0 +1,19 @@
+meta {
+  name: Restore athlete
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{base_url}}/api/v1/coaches/me/athletes/{{athlete_id}}/restore
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+vars:pre-request {
+  athlete_id: 1
+}

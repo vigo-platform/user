@@ -1,0 +1,26 @@
+meta {
+  name: List athlete invitations
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/athletes/{{athlete_id}}/invitations?page=0&size=20&sort=createdAt,desc
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+params:query {
+  page: 0
+  size: 20
+  sort: createdAt,desc
+  ~status: PENDING
+}
+
+vars:pre-request {
+  athlete_id: 1
+}

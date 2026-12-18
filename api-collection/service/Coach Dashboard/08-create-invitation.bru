@@ -1,0 +1,19 @@
+meta {
+  name: Create invitation
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{base_url}}/api/v1/coaches/me/athletes/{{athlete_id}}/invitations
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+vars:pre-request {
+  athlete_id: 1
+}

@@ -12,7 +12,8 @@ public final class Requests {
   * from the URL it stored; the previous /api/v1/media/... path no longer exists.
   */
  public static final String IMAGE_URL="^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/\\S*)?$";
- public record Profile(@NotBlank @Size(min=2,max=60) String displayName,@Size(max=500) @Pattern(regexp=IMAGE_URL) String avatarUrl, LocalDate birthDate,Gender gender) {}
+ public record Profile(@NotBlank @Size(min=2,max=60) String displayName,@Size(max=500) @Pattern(regexp=IMAGE_URL) String avatarUrl, LocalDate birthDate,Gender gender,
+  @Positive Long grantCoachId) {}
  public record Certification(@NotBlank @Size(max=100) String title,@Size(max=100) String issuer,@Min(1950) @Max(2100) Integer year) {}
  public record Coach(@NotBlank @Size(min=2,max=60) String displayName,@Size(max=120) String headline,
   @NotBlank @Size(min=20,max=3000) String bio,@NotNull @Size(min=1,max=10) List<@NotBlank @Size(max=40) String> specialties,

@@ -5,6 +5,8 @@ import ir.vigoapp.user.domain.*;
 import ir.vigoapp.user.dto.Requests;
 import ir.vigoapp.user.dto.Views;
 import ir.vigoapp.user.entity.CoachProfile;
+import ir.vigoapp.user.entity.athlete.CoachLinkGrant;
+import ir.vigoapp.user.repository.athlete.CoachLinkGrantRepository;
 import ir.vigoapp.user.entity.UserAccount;
 import ir.vigoapp.user.outbox.OutboxWriter;
 import ir.vigoapp.user.repository.CoachPlanRepository;
@@ -31,12 +33,26 @@ public class ProfileService {
  private final UserRepository users;private final CoachRepository coaches;private final OutboxWriter events;private final ObjectMapper json;
  private final CoachPlanRepository plans;
  private final PublicCoachPlanService publicPlans;
+ private final CoachLinkGrantRepository grants;
  private UserAccount user(long id){return users.findById(id).orElseThrow(ApiException::notFound);}
  private UserAccount locked(long id){return users.lock(id).orElseThrow(ApiException::notFound);}
  private UserAccount activeLocked(long id){var u=locked(id);if(u.getStatus()!=AccountStatus.ACTIVE)throw ApiException.forbidden();return u;}
  private CoachProfile coach(long id){return coaches.findByUserId(id).orElseThrow(ApiException::notFound);}
  public Views.Profile get(long id){return Views.profile(user(id));}
- public Views.Profile update(long id,Requests.Profile r){var u=activeLocked(id);u.setDisplayName(r.displayName());u.setAvatarUrl(r.avatarUrl());u.setBirthDate(r.birthDate());u.setGender(r.gender());u.setUpdatedAt(Instant.now());return Views.profile(u);}
+ public Views.Profile update(long id,Requests.Profile r){
+  var u=activeLocked(id);
+  if(r.grantCoachId()!=null){
+   if(u.getRole()!=Role.ATHLETE||!u.isEmailVerified()||u.getEmail()==null)throw ApiException.forbidden();
+   var target=coach(r.grantCoachId());
+   if(target.getStatus()!=CoachStatus.APPROVED||target.getUser().getRole()!=Role.COACH
+     ||target.getUser().getStatus()!=AccountStatus.ACTIVE)throw ApiException.notFound();
+   if(!grants.existsByCoachIdAndUserIdAndRevokedAtIsNull(target.getUserId(),id))
+    grants.save(new CoachLinkGrant(target.getUserId(),id));
+  }
+  u.setDisplayName(r.displayName());u.setAvatarUrl(r.avatarUrl());u.setBirthDate(r.birthDate());
+  u.setGender(r.gender());u.setUpdatedAt(Instant.now());
+  return Views.profile(u);
+ }
  public Views.Paged<Views.Profile> list(int page,int size,Role role,AccountStatus status,String q){
   Specification<UserAccount> spec=(root,query,cb)->{
    List<jakarta.persistence.criteria.Predicate> p=new ArrayList<>();

@@ -10,6 +10,7 @@ import ir.vigoapp.user.repository.CoachPlanRepository;
 import ir.vigoapp.user.repository.PlanPurchaseRepository;
 import ir.vigoapp.user.repository.PlanSubscriptionRepository;
 import ir.vigoapp.user.repository.UserRepository;
+import ir.vigoapp.user.service.athlete.PurchaseRoster;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +30,7 @@ class PlanPurchaseStore {
     private final PlanSubscriptionRepository subscriptions;
     private final CoachPlanRepository plans;
     private final UserRepository users;
+    private final PurchaseRoster roster;
 
     @Transactional
     public PlanPurchase prepare(long athleteId, long planId, UUID purchaseKey) {
@@ -85,7 +87,7 @@ class PlanPurchaseStore {
         // Lock the athlete row first so settlements for one athlete serialize, then
         // re-check the single-active-coach rule inside that lock.
         var athleteId = purchases.findAthleteId(purchaseReference).orElseThrow(ApiException::notFound);
-        users.lock(athleteId).orElseThrow(ApiException::notFound);
+        var account = users.lock(athleteId).orElseThrow(ApiException::notFound);
 
         var purchase = bindOrder(purchaseReference, orderId);
         var subscription = purchase.getSubscriptionId() == null
@@ -111,6 +113,7 @@ class PlanPurchaseStore {
         subscription.setEndsAt(settledAt.plus(purchase.getQuoteDurationDays(), ChronoUnit.DAYS));
         subscription.setUpdatedAt(Instant.now());
         purchase.setSubscriptionId(subscriptions.save(subscription).getId());
+        roster.connect(purchase.getCoachId(), account);
     }
 
     private PlanPurchase bindOrder(long purchaseReference, long orderId) {

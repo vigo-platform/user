@@ -1,0 +1,25 @@
+meta {
+  name: List athletes
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/athletes?page=0&size=20&sort=createdAt,desc&archived=false
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+params:query {
+  page: 0
+  size: 20
+  sort: createdAt,desc
+  archived: false
+  ~q: Ali
+  ~source: COACH_ADDED
+  ~status: MANUAL
+}

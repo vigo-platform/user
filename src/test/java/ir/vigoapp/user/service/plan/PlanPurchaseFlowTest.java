@@ -19,6 +19,9 @@ import ir.vigoapp.user.repository.PlanSubscriptionRepository;
 import ir.vigoapp.user.repository.PlanPurchaseRepository;
 import ir.vigoapp.user.repository.UserRepository;
 import ir.vigoapp.user.service.CredentialService;
+import ir.vigoapp.user.repository.athlete.CoachAthleteRepository;
+import ir.vigoapp.user.repository.athlete.AthleteInvitationRepository;
+import ir.vigoapp.user.service.athlete.PurchaseRoster;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -82,7 +85,7 @@ class PlanPurchaseFlowTest {
 
     @BeforeEach
     void setUp() {
-        db.update("delete from plan_purchases; delete from plan_subscriptions; delete from coach_plans; delete from coach_profiles; delete from users");
+        db.update("delete from athlete_invitations; delete from coach_athletes; delete from plan_purchases; delete from plan_subscriptions; delete from coach_plans; delete from coach_profiles; delete from users");
         db.update("""
                 insert into users (id, email, password_hash, display_name, role, status, credentials_changed_at, created_at, updated_at)
                 values (1, 'athlete@example.test', 'hash', 'Athlete', 'ATHLETE', 'ACTIVE', now(), now(), now()),
@@ -107,7 +110,9 @@ class PlanPurchaseFlowTest {
         var repositories = new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(emf));
         var subscriptions = repositories.getRepository(PlanSubscriptionRepository.class);
         var store = transactional(new PlanPurchaseStore(repositories.getRepository(PlanPurchaseRepository.class), subscriptions, repositories.getRepository(CoachPlanRepository.class),
-                repositories.getRepository(UserRepository.class)));
+                repositories.getRepository(UserRepository.class), new PurchaseRoster(
+                        repositories.getRepository(CoachAthleteRepository.class),
+                        repositories.getRepository(AthleteInvitationRepository.class))));
         orders = mock(OrderClient.class);
         purchases = transactional(new PlanPurchaseService(store, orders, subscriptions));
     }
@@ -139,7 +144,12 @@ class PlanPurchaseFlowTest {
         assertThatThrownBy(() -> purchases.activate(reference.get(), 9002, settledAt))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code).isEqualTo("ORDER_ID_MISMATCH"));
         purchases.activate(reference.get(), 9001, settledAt);
+        db.update("update coach_athletes set archived_at = now() where coach_id = 3 and user_id = 1");
         purchases.activate(reference.get(), 9001, settledAt.plusSeconds(5));
+        assertThat(db.queryForObject("""
+                select count(*) from coach_athletes where coach_id = 3 and user_id = 1
+                and source = 'PURCHASE' and archived_at is not null
+                """, Long.class)).isOne();
 
         assertThat(purchases.list(ATHLETE, true, 0, 20).content()).singleElement().satisfies(row -> {
             assertThat(row.planArchived()).isTrue();

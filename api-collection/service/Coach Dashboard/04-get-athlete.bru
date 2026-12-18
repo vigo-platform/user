@@ -1,0 +1,19 @@
+meta {
+  name: Get athlete
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/athletes/{{athlete_id}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+vars:pre-request {
+  athlete_id: 1
+}

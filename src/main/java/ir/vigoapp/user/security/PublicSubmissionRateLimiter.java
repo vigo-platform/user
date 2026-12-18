@@ -7,7 +7,7 @@ import java.time.Instant;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 /**
- * Fixed-window limiter for the anonymous submission endpoint.
+ * Fixed-window limiter with a separate counter per client key.
  *
  * <p>State is in-process, so the limit applies per instance. That is sufficient
  * for the current single-replica deployment; a multi-replica deployment must move
@@ -33,7 +33,7 @@ public class PublicSubmissionRateLimiter {
   var current=windows.compute(clientKey,(key,existing)->
    existing==null||now-existing.windowStart>=windowSeconds?new Window(now,1):new Window(existing.windowStart,existing.count+1));
   if(current.count>maxPerWindow)throw new ApiException(429,"RATE_LIMITED",
-   "Too many applications submitted; try again later","تعداد درخواست‌ها بیش از حد مجاز است؛ بعداً دوباره تلاش کنید");
+   "Too many requests, try again later","تعداد درخواست‌ها بیش از حد مجاز است؛ بعداً دوباره تلاش کنید");
  }
  private void sweepIfNeeded(long now) {
   if(windows.size()<MAX_TRACKED_CLIENTS)return;
