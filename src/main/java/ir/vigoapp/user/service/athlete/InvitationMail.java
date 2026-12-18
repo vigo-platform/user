@@ -30,16 +30,26 @@ class InvitationMail {
     }
 
     String digest(String email, String code) {
+        return digest(email, code, signingKey.get());
+    }
+
+    // Validation must not initialize a key on an empty database.
+    String lookupDigest(String email, String code) {
+        byte[] key = signingKey.stored();
+        return key == null ? null : digest(email, code, key);
+    }
+
+    private String digest(String email, String code, byte[] key) {
         try {
             var mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(signingKey.get(), "HmacSHA256"));
+            mac.init(new SecretKeySpec(key, "HmacSHA256"));
             return HexFormat.of().formatHex(mac.doFinal((email + "\n" + code).getBytes(UTF_8)));
         } catch (GeneralSecurityException ex) {
             throw new IllegalStateException("Invitation signing unavailable");
         }
     }
 
-    void requireDeliverable(String email) {
+    String requireDeliverable(String email) {
         String normalized = Identifiers.email(email);
         String localPart = normalized.substring(0, normalized.indexOf('@'));
         // Notification accepts a single strict mailbox; reject malformed dot-atoms here.
@@ -47,6 +57,7 @@ class InvitationMail {
                 || localPart.endsWith(".") || localPart.contains("..")) {
             throw new IllegalArgumentException("Invalid invitation email");
         }
+        return normalized;
     }
 
     void queue(AthleteInvitation invite, String code) {

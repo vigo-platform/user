@@ -4,7 +4,14 @@ import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationInfo;
 import org.junit.jupiter.api.Test;
 
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class FlywayMigrationTest {
     @Test
@@ -16,6 +23,34 @@ class FlywayMigrationTest {
 
         assertThat(flyway.info().pending()).extracting(MigrationInfo::getScript)
                 .containsSubsequence("V22__coach_athletes.sql", "V23__athlete_invitations.sql",
-                        "V24__athlete_invitation_signing_key.sql", "V25__subscription_assessment.sql");
+                        "V24__athlete_invitation_signing_key.sql", "V25__subscription_assessment.sql",
+                        "V26__athlete_invitation_acceptance.sql");
+    }
+
+    @Test
+    void acceptanceMigrationPreservesPendingRowsAndEnforcesAtomicResults() {
+        try (var source = new SingleConnectionDataSource("jdbc:h2:mem:acceptance;MODE=PostgreSQL", "sa", "", true)) {
+            var db = new JdbcTemplate(source);
+            db.execute("CREATE TABLE users (id BIGINT PRIMARY KEY)");
+            db.execute("CREATE TABLE athlete_invitations (id BIGINT PRIMARY KEY, status VARCHAR(16) NOT NULL)");
+            db.execute("""
+                    CREATE TABLE coach_athletes (link_method VARCHAR(24),
+                      CONSTRAINT coach_athletes_link_method_check CHECK (link_method IN ('EXISTING_ACCOUNT','PURCHASE')))
+                    """);
+            db.update("INSERT INTO users VALUES (42)");
+            db.update("INSERT INTO athlete_invitations VALUES (1,'PENDING'), (2,'PENDING')");
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/migration/V26__athlete_invitation_acceptance.sql")).execute(source);
+            db.update("INSERT INTO coach_athletes VALUES ('DIRECT_OTP'), ('PURCHASE'), ('EXISTING_ACCOUNT')");
+            assertThatThrownBy(() -> db.update("UPDATE athlete_invitations SET status='ACCEPTED' WHERE id=1"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            String accept = """
+                    UPDATE athlete_invitations SET status='ACCEPTED', accepted_user_id=42, accepted_at=now(),
+                    acceptance_method='DIRECT_OTP', account_created=true, completion_hash='id', request_hash='digest'
+                    WHERE id=? AND status='PENDING'
+                    """;
+            assertThat(db.update(accept, 1)).isOne();
+            assertThatThrownBy(() -> db.update(accept, 2)).isInstanceOf(DataIntegrityViolationException.class);
+        }
     }
 }

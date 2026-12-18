@@ -31,6 +31,17 @@ public class CredentialService {
  public boolean emailExists(String email){return users.existsByEmail(Identifiers.email(email));}
  public boolean phoneExists(String phone){return users.existsByPhone(Identifiers.phone(phone));}
  public UserAuthInfo create(CreateUserRequest r){
+  return info(createAccount(r, false));
+ }
+
+ /** Auth verified this address for an athlete invitation, never for a coach promotion. */
+ public UserAccount createInvitedAthlete(String email, String firstName, String lastName, String passwordHash){
+  var request=CreateUserRequest.newBuilder().setEmail(email).setFirstName(firstName)
+    .setLastName(lastName).setPasswordHash(passwordHash).build();
+  return createAccount(request, true);
+ }
+
+ private UserAccount createAccount(CreateUserRequest r, boolean athleteOnly){
   String email=r.hasEmail()?Identifiers.email(r.getEmail()):null;
   String phone=r.hasPhone()?Identifiers.phone(r.getPhone()):null;
   if(email==null&&phone==null)throw new IllegalArgumentException("Identifier required");
@@ -51,6 +62,7 @@ public class CredentialService {
   // can create a COACH instead; the invitation is consumed exactly once.
   var invitation=email==null?Optional.<CoachInvitation>empty()
     :invitations.lockActiveByEmail(email,Instant.now());
+  if(athleteOnly && invitation.isPresent())throw Status.FAILED_PRECONDITION.asRuntimeException();
   invitation.ifPresent(i->u.setRole(Role.COACH));
   users.saveAndFlush(u);
   invitation.ifPresent(i->{
@@ -64,7 +76,7 @@ public class CredentialService {
    }
   });
   Map<String,Object> data=new LinkedHashMap<>();data.put("user_id",u.getId());data.put("email",email);data.put("phone",phone);data.put("display_name",u.getDisplayName());data.put("role",u.getRole());data.put("status",u.getStatus());
-  events.emit(u,"UserRegistered",data);return info(u);
+  events.emit(u,"UserRegistered",data);return u;
  }
  public long change(ChangeUserPasswordRequest r){
   Identifiers.id(r.getUserId());Identifiers.hash(r.getNewPasswordHash());

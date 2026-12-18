@@ -9,6 +9,9 @@ import org.springframework.data.jpa.repository.Query;
 import java.util.Optional;
 
 public interface CoachAthleteRepository extends JpaRepository<CoachAthlete, Long> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<CoachAthlete> findForUpdateById(long id);
+
     Optional<CoachAthlete> findByCoachIdAndEmail(long coachId, String email);
     Optional<CoachAthlete> findByCoachIdAndUserId(long coachId, long userId);
     boolean existsByCoachIdAndId(long coachId, long id);

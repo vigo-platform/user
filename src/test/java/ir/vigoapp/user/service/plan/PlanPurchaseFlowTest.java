@@ -21,6 +21,7 @@ import ir.vigoapp.user.repository.UserRepository;
 import ir.vigoapp.user.repository.athlete.AthleteInvitationRepository;
 import ir.vigoapp.user.repository.athlete.CoachAthleteRepository;
 import ir.vigoapp.user.service.CredentialService;
+import ir.vigoapp.user.service.athlete.InvitationAcceptanceService;
 import ir.vigoapp.user.service.athlete.PurchaseRoster;
 import ir.vigoapp.user.service.plan.assessment.AssessmentChecks;
 import ir.vigoapp.user.service.plan.assessment.AssessmentV1.Problem;
@@ -198,7 +199,7 @@ class PlanPurchaseFlowTest {
     void concurrentGrpcSettlementsCanArriveBeforeTheCreateOrderResponse() throws Exception {
         var name = InProcessServerBuilder.generateName();
         var server = InProcessServerBuilder.forName(name).directExecutor()
-                .addService(new UserGrpcEndpoint(mock(CredentialService.class), purchases)).build().start();
+                .addService(new UserGrpcEndpoint(mock(CredentialService.class), purchases, mock(InvitationAcceptanceService.class))).build().start();
         var channel = InProcessChannelBuilder.forName(name).directExecutor().build();
         var settledAt = Instant.now().minusSeconds(1).truncatedTo(ChronoUnit.SECONDS);
         try (var pool = Executors.newFixedThreadPool(2)) {

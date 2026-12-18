@@ -6,6 +6,7 @@ import io.grpc.stub.StreamObserver;
 import ir.vigoapp.contracts.user.v1.*;
 import ir.vigoapp.user.api.ApiException;
 import ir.vigoapp.user.service.CredentialService;
+import ir.vigoapp.user.service.athlete.InvitationAcceptanceService;
 import ir.vigoapp.user.service.plan.PlanPurchaseService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,6 +26,20 @@ public class UserGrpcEndpoint extends UserServiceGrpc.UserServiceImplBase {
  private static final Instant EARLIEST_PROTO_TIMESTAMP=Instant.parse("0001-01-01T00:00:00Z");
  private final CredentialService service;
  private final PlanPurchaseService purchases;
+ private final InvitationAcceptanceService invitations;
+
+ @Override
+ public void validateAthleteInvitation(ValidateAthleteInvitationRequest request,
+                                       StreamObserver<ValidateAthleteInvitationResponse> observer) {
+  reply(observer, () -> invitations.validate(request), 0, 0);
+ }
+
+ @Override
+ public void completeAthleteInvitation(CompleteAthleteInvitationRequest request,
+                                       StreamObserver<CompleteAthleteInvitationResponse> observer) {
+  reply(observer, () -> invitations.complete(request), 0, 0);
+ }
+
  @Override public void getUserLoginInfoByEmail(GetUserLoginInfoByEmailRequest r,StreamObserver<UserLoginInfoResponse> o){reply(o,()->service.loginByEmail(r.getEmail()),0,0);}
  @Override public void getUserLoginInfoByPhone(GetUserLoginInfoByPhoneRequest r,StreamObserver<UserLoginInfoResponse> o){reply(o,()->service.loginByPhone(r.getPhone()),0,0);}
  @Override public void getUserLoginInfoById(GetUserLoginInfoByIdRequest r,StreamObserver<UserLoginInfoResponse> o){reply(o,()->service.loginById(r.getUserId()),r.getUserId(),0);}
@@ -71,6 +86,7 @@ public class UserGrpcEndpoint extends UserServiceGrpc.UserServiceImplBase {
   catch(IllegalArgumentException e){status=Status.INVALID_ARGUMENT.withDescription("Invalid request");}
   catch(DataIntegrityViolationException e){status=Status.ALREADY_EXISTS.withDescription("Identifier already registered");}
   catch(StatusRuntimeException e){status=e.getStatus().withDescription("Operation could not be completed").withCause(null);}
+  catch(TransientDataAccessException e){status=Status.UNAVAILABLE.withDescription("Temporary database failure");}
   catch(Exception e){status=Status.INTERNAL.withDescription("Internal service error");failureType=e.getClass().getSimpleName();}
   var call=AuthServiceInterceptor.CALL.get();
   if(call!=null){

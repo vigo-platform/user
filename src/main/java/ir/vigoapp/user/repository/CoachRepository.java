@@ -12,6 +12,10 @@ import java.util.*;
 public interface CoachRepository extends JpaRepository<CoachProfile,Long>, JpaSpecificationExecutor<CoachProfile> {
  @EntityGraph(attributePaths="user") Optional<CoachProfile> findByUserId(Long id);
 
+ @Lock(LockModeType.PESSIMISTIC_READ)
+ @Query("select c from CoachProfile c join fetch c.user where c.userId = :id")
+ Optional<CoachProfile> lockForInvitation(long id);
+
  @Lock(LockModeType.PESSIMISTIC_WRITE)
  @Query("select c from CoachProfile c where c.userId=:id")
  Optional<CoachProfile> lockForPlanRecommendation(@Param("id") long id);

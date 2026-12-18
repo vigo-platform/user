@@ -10,10 +10,6 @@ get {
   auth: bearer
 }
 
-auth:bearer {
-  token: {{process.env.USER_BEARER_TOKEN}}
-}
-
 params:query {
   page: 0
   size: 20
@@ -21,6 +17,10 @@ params:query {
   ~status: PENDING
 }
 
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
 vars:pre-request {
-  athlete_id: 1
+  athlete_id: 3
 }

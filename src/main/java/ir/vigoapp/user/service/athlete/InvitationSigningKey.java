@@ -36,7 +36,7 @@ class InvitationSigningKey {
         return persisted;
     }
 
-    private byte[] stored() {
+    byte[] stored() {
         return db.query("SELECT secret FROM athlete_invitation_signing_key WHERE id = 1",
                 (rs, row) -> rs.getBytes(1)).stream().findFirst().orElse(null);
     }

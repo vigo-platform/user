@@ -20,6 +20,7 @@ import ir.vigoapp.contracts.user.v1.GetUserByIdRequest;
 import ir.vigoapp.contracts.user.v1.UserAuthInfo;
 import ir.vigoapp.contracts.user.v1.UserServiceGrpc;
 import ir.vigoapp.user.service.CredentialService;
+import ir.vigoapp.user.service.athlete.InvitationAcceptanceService;
 import ir.vigoapp.user.service.plan.PlanPurchaseService;
 import javax.net.ssl.SSLSession;
 import java.security.cert.X509Certificate;
@@ -33,7 +34,7 @@ class GrpcTransportPolicyTest {
  private static final String ORDER_URI = "spiffe://vigo.local/service/order";
 
  private UserGrpcEndpoint endpoint() {
-  return new UserGrpcEndpoint(mock(CredentialService.class), mock(PlanPurchaseService.class));
+  return new UserGrpcEndpoint(mock(CredentialService.class), mock(PlanPurchaseService.class), mock(InvitationAcceptanceService.class));
  }
 
  @Test void actuatorRegistersGrpcUnderReadinessName(){
@@ -94,7 +95,7 @@ class GrpcTransportPolicyTest {
   when(next.startCall(any(),any())).thenReturn(new ServerCall.Listener<>(){});
   when(call.getAttributes()).thenReturn(Attributes.newBuilder().set(Grpc.TRANSPORT_ATTR_SSL_SESSION,session).build());when(session.getPeerCertificates()).thenReturn(new java.security.cert.Certificate[]{cert});
   when(cert.getSubjectAlternativeNames()).thenReturn(List.of(List.of(6,"spiffe://vigo.local/service/other"),List.of(2,"auth")));
-  var interceptor=new AuthServiceInterceptor(AUTH_URI,ORDER_URI,false,"","");
+  var interceptor=new AuthServiceInterceptor(AUTH_URI,ORDER_URI,false,"","","");
   interceptor.interceptCall(call,new Metadata(),next);verifyNoInteractions(next);verify(call).close(argThat(s->s.getCode()==Status.Code.PERMISSION_DENIED),any());
   when(cert.getSubjectAlternativeNames()).thenReturn(List.of(List.of(6,"spiffe://vigo.local/service/auth")));
   interceptor.interceptCall(call,new Metadata(),next);verify(next).startCall(eq(call),any());verify(cert,times(2)).checkValidity();
@@ -124,13 +125,51 @@ class GrpcTransportPolicyTest {
   when(cert.getSubjectAlternativeNames()).thenReturn(List.of(List.of(6, "spiffe://vigo.local/service/" + service)));
   when(next.startCall(any(), any())).thenReturn(new ServerCall.Listener<>() {});
 
-  new AuthServiceInterceptor(AUTH_URI, orderConfigured ? ORDER_URI : "", plaintext, "", "")
+  new AuthServiceInterceptor(AUTH_URI, orderConfigured ? ORDER_URI : "", plaintext, "", "", "")
     .interceptCall(call, new Metadata(), next);
   if (allowed) {
    verify(next).startCall(eq(call), any());
   } else {
    verifyNoInteractions(next);
    verify(call).close(argThat(status -> status.getCode() == Status.Code.PERMISSION_DENIED), any());
+  }
+ }
+
+ @SuppressWarnings("unchecked")
+ @ParameterizedTest
+ @CsvSource({
+   "auth, true", "order, false", "other, false",
+   "172.18.0.10, true", "172.18.0.19, false", "172.18.0.20, false", "127.0.0.1, false"
+ })
+ void invitationRpcsRequireAuth(String caller, boolean allowed) throws Exception {
+  boolean plaintext = Character.isDigit(caller.charAt(0));
+  var attributes = Attributes.newBuilder();
+  if (plaintext) {
+   attributes.set(Grpc.TRANSPORT_ATTR_REMOTE_ADDR, new java.net.InetSocketAddress(caller, 50051));
+  } else {
+   var session = mock(SSLSession.class);
+   var cert = mock(X509Certificate.class);
+   when(session.getPeerCertificates()).thenReturn(new java.security.cert.Certificate[]{cert});
+   when(cert.getSubjectAlternativeNames()).thenReturn(List.of(List.of(6, "spiffe://vigo.local/service/" + caller)));
+   attributes.set(Grpc.TRANSPORT_ATTR_SSL_SESSION, session);
+  }
+  var interceptor = new AuthServiceInterceptor(AUTH_URI, ORDER_URI, plaintext, "auth", "172.18.0.19", "172.18.0.10");
+  var headers = new Metadata();
+  headers.put(Metadata.Key.of("user-agent", Metadata.ASCII_STRING_MARSHALLER), "auth");
+  for (var method : List.of(UserServiceGrpc.getValidateAthleteInvitationMethod(),
+                              UserServiceGrpc.getCompleteAthleteInvitationMethod())) {
+   ServerCall<Object, Object> call = mock(ServerCall.class);
+   ServerCallHandler<Object, Object> next = mock(ServerCallHandler.class);
+   doReturn(method).when(call).getMethodDescriptor();
+   when(call.getAttributes()).thenReturn(attributes.build());
+   when(next.startCall(any(), any())).thenReturn(new ServerCall.Listener<>() {});
+   interceptor.interceptCall(call, headers, next);
+   if (allowed) {
+    verify(next).startCall(call, headers);
+   } else {
+    verifyNoInteractions(next);
+    verify(call).close(argThat(status -> status.getCode() == Status.Code.PERMISSION_DENIED), any());
+   }
   }
  }
 }

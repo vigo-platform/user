@@ -21,8 +21,11 @@ public final class OpaqueTokens {
  }
  public static boolean looksValid(String token) { return token!=null&&TOKEN.matcher(token).matches(); }
  public static String digest(String token) {
+  return digest(token.getBytes(StandardCharsets.UTF_8));
+ }
+ public static String digest(byte[] bytes) {
   try {
-   return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8)));
+   return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
   } catch(NoSuchAlgorithmException e) { throw new IllegalStateException("SHA-256 unavailable",e); }
  }
 }

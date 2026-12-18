@@ -4,6 +4,7 @@ import com.google.protobuf.Timestamp;
 import ir.vigoapp.user.api.ApiException;
 import ir.vigoapp.user.grpc.*;
 import ir.vigoapp.user.service.CredentialService;
+import ir.vigoapp.user.service.athlete.InvitationAcceptanceService;
 import ir.vigoapp.user.service.plan.PlanPurchaseService;
 import ir.vigoapp.contracts.user.v1.*;
 import io.grpc.*;
@@ -18,7 +19,7 @@ class GrpcEndpointTest {
  PlanPurchaseService purchases=mock(PlanPurchaseService.class);
  UserAuthInfo user=UserAuthInfo.newBuilder().setUserId(7).addRoles("ATHLETE").setCredentialVersion(1).setStatus(UserStatus.USER_STATUS_ACTIVE).setCredentialsExpired(false).build();
  @BeforeEach void start()throws Exception{
-  String name=InProcessServerBuilder.generateName();server=InProcessServerBuilder.forName(name).directExecutor().addService(new UserGrpcEndpoint(service,purchases)).build().start();
+  String name=InProcessServerBuilder.generateName();server=InProcessServerBuilder.forName(name).directExecutor().addService(new UserGrpcEndpoint(service,purchases,mock(InvitationAcceptanceService.class))).build().start();
   channel=InProcessChannelBuilder.forName(name).directExecutor().build();client=UserServiceGrpc.newBlockingStub(channel);
  }
  @AfterEach void stop()throws Exception{channel.shutdownNow().awaitTermination(5,java.util.concurrent.TimeUnit.SECONDS);server.shutdownNow().awaitTermination(5,java.util.concurrent.TimeUnit.SECONDS);}
@@ -55,7 +56,7 @@ class GrpcEndpointTest {
   when(service.create(any())).thenThrow(new org.springframework.dao.DataIntegrityViolationException("secret SQL"));assertThatThrownBy(()->client.createUser(CreateUserRequest.getDefaultInstance())).satisfies(e->assertThat(Status.fromThrowable(e).getCode()).isEqualTo(Status.Code.ALREADY_EXISTS));
  }
  @Test void transportWithoutServiceIdentityCannotCallEvenNonCredentialRpc()throws Exception{
-  String name=InProcessServerBuilder.generateName();var secured=InProcessServerBuilder.forName(name).directExecutor().addService(ServerInterceptors.intercept(new UserGrpcEndpoint(service,purchases),new AuthServiceInterceptor("spiffe://vigo.local/service/auth","",false,"",""))).build().start();
+  String name=InProcessServerBuilder.generateName();var secured=InProcessServerBuilder.forName(name).directExecutor().addService(ServerInterceptors.intercept(new UserGrpcEndpoint(service,purchases,mock(InvitationAcceptanceService.class)),new AuthServiceInterceptor("spiffe://vigo.local/service/auth","",false,"","",""))).build().start();
   var connection=InProcessChannelBuilder.forName(name).directExecutor().build();
   try{assertThatThrownBy(()->UserServiceGrpc.newBlockingStub(connection).checkEmailExists(CheckEmailExistsRequest.getDefaultInstance())).satisfies(e->assertThat(Status.fromThrowable(e).getCode()).isEqualTo(Status.Code.PERMISSION_DENIED));}
   finally{connection.shutdownNow().awaitTermination(5,java.util.concurrent.TimeUnit.SECONDS);secured.shutdownNow().awaitTermination(5,java.util.concurrent.TimeUnit.SECONDS);}

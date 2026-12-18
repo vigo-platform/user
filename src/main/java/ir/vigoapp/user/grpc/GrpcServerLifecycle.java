@@ -42,7 +42,8 @@ public class GrpcServerLifecycle implements SmartLifecycle, HealthIndicator {
     .maxInboundMessageSize(65536).maxConcurrentCallsPerConnection(100)
     .addService(ServerInterceptors.interceptForward(endpoint,new ObservationGrpcServerInterceptor(observations),
      new AuthServiceInterceptor(identity,orderIdentity,plaintext,env.getProperty("app.grpc.dev-auth-user-agent",""),
-      plaintext?env.getProperty("app.grpc.dev-order-peer-address",""):"")));
+      plaintext?env.getProperty("app.grpc.dev-order-peer-address",""):"",
+      plaintext?env.getProperty("app.grpc.dev-auth-peer","auth"):"")));
    boolean reflection=plaintext&&!bindAddress.isUnresolved()&&bindAddress.getAddress().isLoopbackAddress();
    if(reflection){
     builder.addService(ProtoReflectionServiceV1.newInstance());

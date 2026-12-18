@@ -20,6 +20,29 @@ public interface AthleteInvitationRepository extends JpaRepository<AthleteInvita
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<AthleteInvitation> findByAthleteIdAndStatus(long athleteId, InvitationStatus status);
 
+    @Query("""
+            select i from AthleteInvitation i
+            join CoachAthlete a on a.id = i.athleteId
+            join CoachProfile c on c.userId = a.coachId
+            where i.email = :email and i.codeHmac = :digest and i.status = PENDING and i.expiresAt > :now
+              and a.email = i.email and a.archivedAt is null and a.userId is null
+              and c.status = APPROVED and c.user.role = COACH and c.user.status = ACTIVE
+            """)
+    Optional<AthleteInvitation> validInvitation(String email, String digest, Instant now);
+
+    @Query("select i.athleteId from AthleteInvitation i where i.id = :id")
+    Optional<Long> athleteIdOf(long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<AthleteInvitation> findForUpdateById(long id);
+
+    // Independent namespace from the email lock. Also serializes a completion ID
+    // reused with another email or invitation before either transaction commits.
+    @Query(value = "select 1 from pg_advisory_xact_lock(hashtextextended(:digest, 1))", nativeQuery = true)
+    int serializeCompletion(String digest);
+
+    Optional<AthleteInvitation> findByCompletionHash(String digest);
+
     boolean existsByEmailAndCodeHmac(String email, String codeHmac);
 
     default void closePending(long athleteId, String reason) {

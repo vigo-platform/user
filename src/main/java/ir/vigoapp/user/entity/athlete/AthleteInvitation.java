@@ -28,6 +28,12 @@ public class AthleteInvitation {
     @Column(name = "expires_at") private Instant expiresAt;
     @Enumerated(EnumType.STRING) @Column(name = "delivery_status") private DeliveryStatus deliveryStatus;
     @Column(name = "sent_at") private Instant sentAt;
+    @Column(name = "accepted_user_id") private Long acceptedUserId;
+    @Column(name = "accepted_at") private Instant acceptedAt;
+    @Column(name = "acceptance_method", length = 24) private String acceptanceMethod;
+    @Column(name = "account_created") private Boolean accountCreated;
+    @Column(name = "completion_hash", length = 64, unique = true) private String completionHash;
+    @Column(name = "request_hash", length = 64) private String requestHash;
     @Column(name = "revoke_reason") private String revokeReason;
     @Column(name = "created_at", updatable = false) private Instant createdAt;
     @Column(name = "updated_at") private Instant updatedAt;
@@ -51,6 +57,18 @@ public class AthleteInvitation {
         sentAt = null;
         // Match PostgreSQL timestamp precision in both the API and Kafka payload.
         expiresAt = now.plus(LIFETIME).truncatedTo(ChronoUnit.MICROS);
+        updatedAt = now;
+    }
+
+    public void accept(long userId, boolean created, String completionHash, String requestHash, Instant now) {
+        if (!pendingAt(now)) throw new IllegalStateException("Invitation closed");
+        status = InvitationStatus.ACCEPTED;
+        acceptedUserId = userId;
+        acceptedAt = now;
+        acceptanceMethod = "DIRECT_OTP";
+        accountCreated = created;
+        this.completionHash = completionHash;
+        this.requestHash = requestHash;
         updatedAt = now;
     }
 
