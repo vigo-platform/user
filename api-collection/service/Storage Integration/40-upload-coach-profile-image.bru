@@ -15,7 +15,7 @@ auth:bearer {
 }
 
 body:multipart-form {
-  file: @file({{profile_image_path}})
+  file: @file(/Users/taha/Desktop/ChatGPT Image Nov 21, 2026, 11_12_12 AM.png) @contentType(image/png)
 }
 
 script:post-response {
@@ -40,9 +40,9 @@ docs {
   COACH only. Uploads the image to User, which forwards the bytes to Storage as
   PUBLIC / PROFILE_IMAGE and links the returned reference to the coach profile.
   Maximum 20 MiB; the real bytes must match the extension.
-
+  
   Requires a COACH token and an existing coach profile (404 otherwise).
-
+  
   Saved success example (HTTP 200):
   ```json
   {
@@ -58,7 +58,7 @@ docs {
     "timestamp": "2026-12-12T10:00:00Z"
   }
   ```
-
+  
   Errors: 400 empty file or invalid request, 401 missing token, 403 not a COACH,
   404 no coach profile, 413 larger than 20 MiB, 415 unsupported extension,
   503 when Storage is unreachable.
