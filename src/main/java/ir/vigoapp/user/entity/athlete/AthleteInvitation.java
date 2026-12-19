@@ -23,6 +23,7 @@ public class AthleteInvitation {
     @Column(length = 254, updatable = false) private String email;
     @Column(name = "stream_id", updatable = false) private UUID streamId = UUID.randomUUID();
     @Column(name = "code_hmac", length = 64) private String codeHmac;
+    @Column(name = "code_lookup_hmac", length = 64, unique = true) private String codeLookupHmac;
     private long generation;
     @Enumerated(EnumType.STRING) private InvitationStatus status = InvitationStatus.PENDING;
     @Column(name = "expires_at") private Instant expiresAt;
@@ -49,9 +50,10 @@ public class AthleteInvitation {
         return status == InvitationStatus.PENDING && now.isBefore(expiresAt);
     }
 
-    public void issue(String hmac, Instant now) {
+    public void issue(String hmac, String lookupHmac, Instant now) {
         if (generation > 0 && !pendingAt(now)) throw new IllegalStateException("Invitation closed");
         codeHmac = hmac;
+        codeLookupHmac = lookupHmac;
         generation++;
         deliveryStatus = DeliveryStatus.QUEUED;
         sentAt = null;

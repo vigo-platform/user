@@ -24,7 +24,26 @@ class FlywayMigrationTest {
         assertThat(flyway.info().pending()).extracting(MigrationInfo::getScript)
                 .containsSubsequence("V22__coach_athletes.sql", "V23__athlete_invitations.sql",
                         "V24__athlete_invitation_signing_key.sql", "V25__subscription_assessment.sql",
-                        "V26__athlete_invitation_acceptance.sql");
+                        "V26__athlete_invitation_acceptance.sql", "V27__athlete_invitation_code_lookup.sql");
+    }
+
+    @Test
+    void codeLookupMigrationKeepsLegacyRowsAndEnforcesGlobalUniqueness() {
+        try (var source = new SingleConnectionDataSource("jdbc:h2:mem:codeLookup;MODE=PostgreSQL", "sa", "", true)) {
+            var db = new JdbcTemplate(source);
+            db.execute("""
+                    CREATE TABLE athlete_invitations (id BIGINT PRIMARY KEY, code_hmac VARCHAR(64),
+                        status VARCHAR(16), expires_at TIMESTAMP WITH TIME ZONE)
+                    """);
+            db.update("INSERT INTO athlete_invitations VALUES (1,'legacy1','PENDING',now()), (2,'legacy2','PENDING',now())");
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/migration/V27__athlete_invitation_code_lookup.sql")).execute(source);
+            assertThat(db.queryForList("SELECT code_hmac FROM athlete_invitations WHERE code_lookup_hmac IS NULL ORDER BY id", String.class))
+                    .containsExactly("legacy1", "legacy2");
+            db.update("UPDATE athlete_invitations SET code_lookup_hmac='lookup' WHERE id=1");
+            assertThatThrownBy(() -> db.update("UPDATE athlete_invitations SET code_lookup_hmac='lookup' WHERE id=2"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+        }
     }
 
     @Test

@@ -30,20 +30,47 @@ class InvitationMail {
     }
 
     String digest(String email, String code) {
-        return digest(email, code, signingKey.get());
+        return issueDigests(code).forEmail(email);
+    }
+
+    CodeDigests issueDigests(String code) {
+        return new CodeDigests(code, signingKey.get());
     }
 
     // Validation must not initialize a key on an empty database.
-    String lookupDigest(String email, String code) {
+    CodeDigests lookupDigests(String code) {
         byte[] key = signingKey.stored();
-        return key == null ? null : digest(email, code, key);
+        return key == null ? null : new CodeDigests(code, key);
     }
 
-    private String digest(String email, String code, byte[] key) {
+    static final class CodeDigests {
+        private final String code;
+        private final byte[] key;
+
+        private CodeDigests(String code, byte[] key) {
+            this.code = code;
+            this.key = key;
+        }
+
+        String forEmail(String email) {
+            return digest(email + "\n" + code, key);
+        }
+
+        String lookup() {
+            // Separate domain from the original email-bound HMAC.
+            return digest("athlete-invitation-code\n" + code, key);
+        }
+
+        boolean matchesLegacy(AthleteInvitation invite) {
+            return forEmail(invite.getEmail()).equals(invite.getCodeHmac());
+        }
+    }
+
+    private static String digest(String value, byte[] key) {
         try {
             var mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(key, "HmacSHA256"));
-            return HexFormat.of().formatHex(mac.doFinal((email + "\n" + code).getBytes(UTF_8)));
+            return HexFormat.of().formatHex(mac.doFinal(value.getBytes(UTF_8)));
         } catch (GeneralSecurityException ex) {
             throw new IllegalStateException("Invitation signing unavailable");
         }

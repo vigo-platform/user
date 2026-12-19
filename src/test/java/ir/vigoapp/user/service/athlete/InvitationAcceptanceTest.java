@@ -54,7 +54,7 @@ class InvitationAcceptanceTest extends DashboardTestSupport {
 
     private ValidateAthleteInvitationRequest issue(String email) throws Exception {
         var invite = call(post(ROWS).content(ADD.replace(" Ali@Example.test ", email)), 201).get("invitation");
-        return ValidateAthleteInvitationRequest.newBuilder().setEmail(email)
+        return ValidateAthleteInvitationRequest.newBuilder()
                 .setCode(invite.get("code").asString()).build();
     }
 
@@ -71,10 +71,10 @@ class InvitationAcceptanceTest extends DashboardTestSupport {
 
     @Test
     void validationIsReadOnlyAndCompletionRequiresWellFormedProof() throws Exception {
-        var lookup = ValidateAthleteInvitationRequest.newBuilder().setEmail("empty@example.test").setCode("123AB").build();
+        var lookup = ValidateAthleteInvitationRequest.newBuilder().setCode("123AB").build();
         fails(NOT_FOUND, () -> auth.validateAthleteInvitation(lookup));
         fails(INVALID_ARGUMENT, () -> auth.validateAthleteInvitation(lookup.toBuilder().setCode("!").build()));
-        fails(INVALID_ARGUMENT, () -> auth.validateAthleteInvitation(lookup.toBuilder().setEmail("bad").build()));
+        fails(NOT_FOUND, () -> auth.validateAthleteInvitation(lookup.toBuilder().setEmail("bad").build()));
         assertThat(db.queryForObject("SELECT count(*) FROM athlete_invitation_signing_key", Integer.class)).isZero();
 
         var code = issue(" Check@Example.test ");
@@ -84,7 +84,9 @@ class InvitationAcceptanceTest extends DashboardTestSupport {
         assertThat(valid.getGeneration()).isOne();
         assertThat(Instant.ofEpochSecond(valid.getExpiresAt().getSeconds(), valid.getExpiresAt().getNanos()))
                 .isAfter(Instant.now());
-        fails(NOT_FOUND, () -> auth.validateAthleteInvitation(code.toBuilder().setEmail("other@example.test").build()));
+        for (String ignoredEmail : new String[]{"", " ", "bad", "other@example.test"}) {
+            assertThat(auth.validateAthleteInvitation(code.toBuilder().setEmail(ignoredEmail).build())).isEqualTo(valid);
+        }
         var request = registration(valid);
         fails(INVALID_ARGUMENT, () -> auth.completeAthleteInvitation(request.toBuilder().clearAccountProof().build()));
         fails(INVALID_ARGUMENT, () -> auth.completeAthleteInvitation(request.toBuilder().setGeneration(0).build()));
@@ -97,6 +99,39 @@ class InvitationAcceptanceTest extends DashboardTestSupport {
         assertThat(users.existsByEmail(valid.getEmail())).isFalse();
         assertThat(db.queryForObject("SELECT status FROM athlete_invitations", String.class)).isEqualTo("PENDING");
         assertThat(db.queryForObject("SELECT user_id FROM coach_athletes", Long.class)).isNull();
+    }
+
+    @Test
+    void preMigrationCodeWorksWithoutEmailAndResendUpgradesLookup() throws Exception {
+        var code = issue("legacy@example.test");
+        var valid = auth.validateAthleteInvitation(code);
+        db.update("UPDATE athlete_invitations SET code_lookup_hmac=NULL WHERE id=?", valid.getInvitationId());
+        assertThat(auth.validateAthleteInvitation(code)).isEqualTo(valid);
+        assertThat(auth.validateAthleteInvitation(code.toBuilder().setEmail("wrong@example.test").build())).isEqualTo(valid);
+
+        var resend = call(post(MAIL + "/" + valid.getInvitationId() + "/resend"), 200);
+        assertThat(db.queryForObject("SELECT code_lookup_hmac FROM athlete_invitations WHERE id=?", String.class,
+                valid.getInvitationId())).isNotBlank();
+        fails(NOT_FOUND, () -> auth.validateAthleteInvitation(code));
+        var rotated = auth.validateAthleteInvitation(code.toBuilder().setCode(resend.get("code").asString()).build());
+        assertThat(rotated.getGeneration()).isEqualTo(2);
+        assertThat(rotated.getEmail()).isEqualTo(valid.getEmail());
+    }
+
+    @Test
+    void ambiguousLegacyCodesAreRejectedInsteadOfChoosingAnEmail(CapturedOutput output) throws Exception {
+        var code = issue("legacy-one@example.test");
+        var first = auth.validateAthleteInvitation(code);
+        var second = auth.validateAthleteInvitation(issue("legacy-two@example.test"));
+        // The pre-migration email-scoped index permitted the same raw code for different recipients.
+        db.update("UPDATE athlete_invitations SET code_lookup_hmac=NULL WHERE id=?", first.getInvitationId());
+        db.update("UPDATE athlete_invitations SET code_lookup_hmac=NULL, code_hmac=? WHERE id=?",
+                mail.digest(second.getEmail(), code.getCode()), second.getInvitationId());
+        fails(NOT_FOUND, () -> auth.validateAthleteInvitation(code));
+        assertThat(output.getAll()).contains("AMBIGUOUS_INVITATION_CODE").doesNotContain(code.getCode());
+
+        db.update("UPDATE athlete_invitations SET expires_at=now() WHERE id=?", second.getInvitationId());
+        assertThat(auth.validateAthleteInvitation(code)).isEqualTo(first);
     }
 
     @Test

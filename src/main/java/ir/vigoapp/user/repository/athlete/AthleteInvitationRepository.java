@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 public interface AthleteInvitationRepository extends JpaRepository<AthleteInvitation, Long> {
@@ -21,9 +22,16 @@ public interface AthleteInvitationRepository extends JpaRepository<AthleteInvita
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<AthleteInvitation> findByAthleteIdAndStatus(long athleteId, InvitationStatus status);
 
-    // Prefer the pending issuance even if historical rows have the same digest.
-    Optional<AthleteInvitation> findByEmailAndCodeHmacAndStatus(String email, String codeHmac, InvitationStatus status);
-    Optional<AthleteInvitation> findFirstByEmailAndCodeHmacOrderByIdDesc(String email, String codeHmac);
+    Optional<AthleteInvitation> findByCodeLookupHmac(String codeLookupHmac);
+
+    // Only pre-migration, still-live invitations require an email-bound HMAC comparison.
+    List<AthleteInvitation> findByCodeLookupHmacIsNullAndStatusAndExpiresAtAfter(InvitationStatus status, Instant now);
+
+    // Code allocation is global, unlike the per-email lock on the caller's roster.
+    @Query(value = "select 1 from pg_advisory_xact_lock(hashtextextended('athlete-invitation-code', 2))", nativeQuery = true)
+    int serializeCodeIssuance();
+
+    boolean existsByCodeLookupHmac(String codeLookupHmac);
 
     @Query("select i.athleteId from AthleteInvitation i where i.id = :id")
     Optional<Long> athleteIdOf(long id);

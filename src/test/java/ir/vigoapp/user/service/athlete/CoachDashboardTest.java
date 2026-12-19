@@ -137,6 +137,9 @@ class CoachDashboardTest extends DashboardTestSupport {
         assertThat(db.queryForObject("SELECT code_hmac FROM athlete_invitations WHERE id=?", String.class, invitationId))
                 .isEqualTo(mail.digest("ali@example.test", first.get("code").asString()))
                 .isNotEqualTo(first.get("code").asString());
+        assertThat(db.queryForObject("SELECT code_lookup_hmac FROM athlete_invitations WHERE id=?", String.class, invitationId))
+                .isEqualTo(mail.lookupDigests(first.get("code").asString()).lookup())
+                .isNotEqualTo(first.get("code").asString());
         assertThat(db.queryForObject("SELECT COUNT(*) FROM athlete_invitation_signing_key", Integer.class)).isOne();
         call(post(ROWS + "/" + row.get("id") + "/invitations"), 409);
 
@@ -149,6 +152,8 @@ class CoachDashboardTest extends DashboardTestSupport {
         assertThat(event(2).get("event_id")).isNotEqualTo(event(1).get("event_id"));
         assertThat(db.queryForObject("SELECT code_hmac FROM athlete_invitations WHERE id=?", String.class, invitationId))
                 .isEqualTo(mail.digest("ali@example.test", second.get("code").asString()));
+        assertThat(db.queryForObject("SELECT code_lookup_hmac FROM athlete_invitations WHERE id=?", String.class, invitationId))
+                .isEqualTo(mail.lookupDigests(second.get("code").asString()).lookup());
         assertThat(db.queryForObject("SELECT COUNT(*) FROM outbox", Integer.class)).isEqualTo(2);
         assertThat(db.queryForObject("SELECT delivery_status FROM athlete_invitations WHERE id=?", String.class, invitationId))
                 .isEqualTo("QUEUED");

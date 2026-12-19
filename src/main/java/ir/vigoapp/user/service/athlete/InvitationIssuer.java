@@ -48,13 +48,21 @@ class InvitationIssuer {
         var operation = new OperationLog(log, invite.getGeneration() == 0 ? "CREATE" : "RESEND");
         mail.requireDeliverable(invite.getEmail());
         destinations.requireAllowed(OpaqueTokens.digest(invite.getEmail()));
+        invitations.serializeCodeIssuance();
+        var legacy = invitations.findByCodeLookupHmacIsNullAndStatusAndExpiresAtAfter(InvitationStatus.PENDING, Instant.now());
         String code;
         String digest;
+        String lookupDigest;
+        boolean legacyCollision;
         do {
             code = mail.newCode();
-            digest = mail.digest(invite.getEmail(), code);
-        } while (invitations.existsByEmailAndCodeHmac(invite.getEmail(), digest));
-        invite.issue(digest, now);
+            var digests = mail.issueDigests(code);
+            digest = digests.forEmail(invite.getEmail());
+            lookupDigest = digests.lookup();
+            legacyCollision = legacy.stream().anyMatch(digests::matchesLegacy);
+        } while (legacyCollision || invitations.existsByCodeLookupHmac(lookupDigest)
+                || invitations.existsByEmailAndCodeHmac(invite.getEmail(), digest));
+        invite.issue(digest, lookupDigest, now);
         invitations.saveAndFlush(invite);
         mail.queue(invite, code);
         var issued = queries.invitation(row.getCoachId(), invite.getId(), code);

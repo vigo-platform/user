@@ -31,6 +31,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.event.Level;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -51,7 +52,7 @@ public class InvitationAcceptanceService {
     private final UserRepository users;
     private final CredentialService credentials;
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ValidateAthleteInvitationResponse validate(ValidateAthleteInvitationRequest request) {
         var attempt = new OperationLog(log, "VALIDATE_INVITATION").put("stage", VALIDATE);
         try {
@@ -67,20 +68,26 @@ public class InvitationAcceptanceService {
 
     private ValidateAthleteInvitationResponse validate(ValidateAthleteInvitationRequest request, OperationLog attempt) {
         attempt.put("phase", "INPUT_VALIDATION");
-        String email = email(request.getEmail(), VALIDATE, 0);
         if (!request.getCode().matches("[A-Z0-9]{5}"))
             throw reject(VALIDATE, 0, INVALID_ARGUMENT, "INVALID_CODE_FORMAT");
         attempt.put("phase", "CODE_LOOKUP");
-        String digest = mail.lookupDigest(email, request.getCode());
-        if (digest == null) throw reject(VALIDATE, 0, NOT_FOUND, "INVITATION_NOT_FOUND");
-        // Look up only the submitted code and email. Historical invitations never disqualify a live one.
-        var invite = invitations.findByEmailAndCodeHmacAndStatus(email, digest, InvitationStatus.PENDING)
-                .or(() -> invitations.findFirstByEmailAndCodeHmacOrderByIdDesc(email, digest))
-                .orElseThrow(() -> reject(VALIDATE, 0, NOT_FOUND, "INVITATION_NOT_FOUND"));
+        Instant now = Instant.now();
+        var digests = mail.lookupDigests(request.getCode());
+        if (digests == null) throw reject(VALIDATE, 0, NOT_FOUND, "INVITATION_NOT_FOUND");
+        // The email field in the 3.2.0 request is intentionally ignored. Resolve the destination from the code.
+        var indexed = invitations.findByCodeLookupHmac(digests.lookup());
+        var legacy = invitations.findByCodeLookupHmacIsNullAndStatusAndExpiresAtAfter(InvitationStatus.PENDING, now)
+                .stream().filter(digests::matchesLegacy).limit(2).toList();
+        var liveIndexed = indexed.filter(i -> i.pendingAt(now));
+        if (legacy.size() > 1 || (!legacy.isEmpty() && liveIndexed.isPresent()))
+            throw reject(VALIDATE, 0, NOT_FOUND, "AMBIGUOUS_INVITATION_CODE");
+        var invite = legacy.isEmpty()
+                ? indexed.orElseThrow(() -> reject(VALIDATE, 0, NOT_FOUND, "INVITATION_NOT_FOUND"))
+                : legacy.getFirst();
+        String email = email(invite.getEmail(), VALIDATE, invite.getId());
         long id = invite.getId();
         describeInvitation(attempt, invite);
         attempt.put("phase", "INVITATION_STATE");
-        Instant now = Instant.now();
         checkPending(VALIDATE, invite, now);
         attempt.put("phase", "ROSTER_VALIDATION");
         var row = athletes.findById(invite.getAthleteId())

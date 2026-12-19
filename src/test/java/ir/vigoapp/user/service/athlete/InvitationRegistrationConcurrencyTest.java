@@ -54,7 +54,7 @@ class InvitationRegistrationConcurrencyTest extends DashboardTestSupport {
         var invite = callAs(post(ROWS).content(ADD.replace(" Ali@Example.test ", email)), coachId, "COACH", 201)
                 .get("invitation");
         var valid = acceptance.validate(ValidateAthleteInvitationRequest.newBuilder()
-                .setEmail(email).setCode(invite.get("code").asString()).build());
+                .setCode(invite.get("code").asString()).build());
         return CompleteAthleteInvitationRequest.newBuilder().setEmail(email)
                 .setInvitationId(valid.getInvitationId()).setGeneration(valid.getGeneration())
                 .setCompletionId(UUID.randomUUID().toString()).setNewPasswordHash(HASH).build();
