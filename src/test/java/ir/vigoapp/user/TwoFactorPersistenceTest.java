@@ -53,7 +53,8 @@ class TwoFactorPersistenceTest {
                 var service = new CredentialService(repository, mock(OutboxWriter.class), Duration.ZERO,
                         new org.springframework.data.jpa.repository.support.JpaRepositoryFactory(entityManager).getRepository(ir.vigoapp.user.repository.CoachInvitationRepository.class),
                         new org.springframework.data.jpa.repository.support.JpaRepositoryFactory(entityManager).getRepository(ir.vigoapp.user.repository.CoachApplicationRepository.class),
-                        new org.springframework.data.jpa.repository.support.JpaRepositoryFactory(entityManager).getRepository(ir.vigoapp.user.repository.CoachRepository.class));
+                        new org.springframework.data.jpa.repository.support.JpaRepositoryFactory(entityManager).getRepository(ir.vigoapp.user.repository.CoachRepository.class),
+                        new JpaRepositoryFactory(entityManager).getRepository(ir.vigoapp.user.repository.athlete.AthleteInvitationRepository.class));
                 assertThat(service.byId(id).getTwoFactorEnabled()).isFalse();
 
                 // Force a DB read after each change; the mapper must not hard-code false

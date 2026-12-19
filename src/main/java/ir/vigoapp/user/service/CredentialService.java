@@ -4,25 +4,35 @@ import ir.vigoapp.user.entity.CoachInvitation;
 import ir.vigoapp.user.entity.CoachProfile;
 import ir.vigoapp.user.entity.UserAccount;
 import ir.vigoapp.user.outbox.OutboxWriter;
+import ir.vigoapp.user.logging.OperationLog;
+import ir.vigoapp.user.logging.SafeFailureDiagnostics;
+import org.slf4j.event.Level;
+import lombok.extern.slf4j.Slf4j;
 import ir.vigoapp.user.repository.CoachApplicationRepository;
 import ir.vigoapp.user.repository.CoachInvitationRepository;
 import ir.vigoapp.user.repository.CoachRepository;
 import ir.vigoapp.user.repository.UserRepository;
+import ir.vigoapp.user.repository.athlete.AthleteInvitationRepository;
 import ir.vigoapp.contracts.user.v1.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.beans.factory.annotation.Value;
 import java.time.*;
 import java.util.*;
 import io.grpc.Status;
 @Service @Transactional
+@Slf4j
 public class CredentialService {
  private final UserRepository users; private final OutboxWriter events; private final Duration maxAge;
  private final CoachInvitationRepository invitations; private final CoachApplicationRepository applications; private final CoachRepository coaches;
+ private final AthleteInvitationRepository athleteInvitations;
  public CredentialService(UserRepository users,OutboxWriter events,@Value("${app.credentials-max-age:PT0S}") Duration maxAge,
-   CoachInvitationRepository invitations,CoachApplicationRepository applications,CoachRepository coaches){
+   CoachInvitationRepository invitations,CoachApplicationRepository applications,CoachRepository coaches,
+   AthleteInvitationRepository athleteInvitations){
   if(maxAge.isNegative())throw new IllegalArgumentException("Credential max age cannot be negative");this.users=users;this.events=events;this.maxAge=maxAge;
   this.invitations=invitations;this.applications=applications;this.coaches=coaches;
+  this.athleteInvitations=athleteInvitations;
  }
  public UserAuthInfo byId(long id){Identifiers.id(id);return info(users.findById(id).orElseThrow(()->Status.NOT_FOUND.asRuntimeException()));}
  public UserLoginInfoResponse loginById(long id){Identifiers.id(id);return login(users.findById(id));}
@@ -31,17 +41,41 @@ public class CredentialService {
  public boolean emailExists(String email){return users.existsByEmail(Identifiers.email(email));}
  public boolean phoneExists(String phone){return users.existsByPhone(Identifiers.phone(phone));}
  public UserAuthInfo create(CreateUserRequest r){
-  return info(createAccount(r, false));
+  var operation=new OperationLog(log,"REGISTER_ACCOUNT").put("registration_path","ORDINARY")
+   .put("has_email",r.hasEmail()).put("has_phone",r.hasPhone());
+  try {
+   var account=createAccount(r,false,operation);
+   var response=info(account);
+   operation.put("user_id",account.getId()).put("role",account.getRole().name())
+    .put("account_status",account.getStatus().name()).put("phase","TRANSACTION_COMMIT")
+    .afterTransaction("user_registration_completed","User registration completed.");
+   return response;
+  } catch(RuntimeException error){
+   var event=operation.event("user_registration_failed",error instanceof IllegalArgumentException || error instanceof io.grpc.StatusRuntimeException ? Level.WARN : Level.ERROR)
+    .addKeyValue("result",error instanceof IllegalArgumentException || error instanceof io.grpc.StatusRuntimeException ? "REJECTED" : "FAILURE");
+   if(error instanceof io.grpc.StatusRuntimeException status)event.addKeyValue("grpc_status",status.getStatus().getCode());
+   else event.addKeyValue("reason",error instanceof IllegalArgumentException ? "INVALID_REQUEST_ARGUMENT" : error.getClass().getSimpleName());
+   SafeFailureDiagnostics.add(event,error);event.log("User registration could not be completed.");
+   throw error;
+  }
  }
 
- /** Auth verified this address for an athlete invitation, never for a coach promotion. */
+ @Transactional(readOnly=true)
+ public boolean hasActiveCoachInvitation(String email,Instant now){
+  return invitations.existsByEmailIgnoreCaseAndConsumedAtIsNullAndExpiresAtAfter(email,now);
+ }
+
+ /** Auth verified this address for an athlete invitation, never for a coach promotion.
+  * The acceptance transaction must attach the selected row and clean up other invitations. */
+ @Transactional(propagation=Propagation.MANDATORY)
  public UserAccount createInvitedAthlete(String email, String firstName, String lastName, String passwordHash){
   var request=CreateUserRequest.newBuilder().setEmail(email).setFirstName(firstName)
     .setLastName(lastName).setPasswordHash(passwordHash).build();
-  return createAccount(request, true);
+  return createAccount(request, true, null);
  }
 
- private UserAccount createAccount(CreateUserRequest r, boolean athleteOnly){
+ private UserAccount createAccount(CreateUserRequest r, boolean athleteOnly, OperationLog operation){
+  if(operation!=null)operation.put("phase","INPUT_VALIDATION");
   String email=r.hasEmail()?Identifiers.email(r.getEmail()):null;
   String phone=r.hasPhone()?Identifiers.phone(r.getPhone()):null;
   if(email==null&&phone==null)throw new IllegalArgumentException("Identifier required");
@@ -52,7 +86,16 @@ public class CredentialService {
   u.setLastName(Identifiers.name(r.getLastName()));
   u.setDisplayName(u.getFirstName()+" "+u.getLastName());
   u.replacePassword(r.getPasswordHash());
-  if(email!=null)users.serializeEmail(email);
+  if(email!=null){
+   if(operation!=null)operation.put("phase","EMAIL_LOCK");
+   users.serializeEmail(email);
+   // The database uniqueness constraint is the final guard, but concurrent signup
+   // should return a clean conflict rather than logging a duplicate-key SQL error.
+   if(users.existsByEmail(email)){
+    if(operation!=null)operation.put("reason","ACCOUNT_ALREADY_REGISTERED");
+    throw Status.ALREADY_EXISTS.asRuntimeException();
+   }
+  }
   // Approved D5: restricted Auth CreateUser attests email OTP was verified before signup.
   // Phone verification is not attested by this contract and remains false.
   u.setEmailVerified(email!=null);
@@ -60,10 +103,12 @@ public class CredentialService {
   // Role, status and credential version are server-assigned defaults. A pending
   // coach invitation matched to this verified email is the only way this call
   // can create a COACH instead; the invitation is consumed exactly once.
+  if(operation!=null)operation.put("phase","COACH_APPROVAL_CHECK");
   var invitation=email==null?Optional.<CoachInvitation>empty()
     :invitations.lockActiveByEmail(email,Instant.now());
   if(athleteOnly && invitation.isPresent())throw Status.FAILED_PRECONDITION.asRuntimeException();
   invitation.ifPresent(i->u.setRole(Role.COACH));
+  if(operation!=null)operation.put("phase","ACCOUNT_CREATE");
   users.saveAndFlush(u);
   invitation.ifPresent(i->{
    i.setConsumedAt(Instant.now());i.setConsumedUserId(u.getId());
@@ -75,6 +120,14 @@ public class CredentialService {
     c.setResultImageUrls("[]");c.setStatus(CoachStatus.APPROVED);coaches.saveAndFlush(c);
    }
   });
+  // Ordinary email signup has no selected athlete invitation. Never auto-link a coach.
+  // Invitation-based signup performs cleanup after the selected invitation is accepted.
+  if(!athleteOnly && email!=null){
+   if(operation!=null)operation.put("phase","REVOKE_PENDING_INVITATIONS");
+   int revoked=athleteInvitations.revokePendingForRegistration(email,0L,Instant.now());
+   if(operation!=null)operation.put("revoked_invitation_count",revoked);
+  }
+  if(operation!=null)operation.put("phase","OUTBOX_WRITE");
   Map<String,Object> data=new LinkedHashMap<>();data.put("user_id",u.getId());data.put("email",email);data.put("phone",phone);data.put("display_name",u.getDisplayName());data.put("role",u.getRole());data.put("status",u.getStatus());
   events.emit(u,"UserRegistered",data);return u;
  }

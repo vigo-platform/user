@@ -7,6 +7,8 @@ import ir.vigoapp.contracts.user.v1.*;
 import ir.vigoapp.user.api.ApiException;
 import ir.vigoapp.user.service.CredentialService;
 import ir.vigoapp.user.service.athlete.InvitationAcceptanceService;
+import ir.vigoapp.user.service.athlete.InvitationRejection;
+import ir.vigoapp.user.logging.SafeFailureDiagnostics;
 import ir.vigoapp.user.service.plan.PlanPurchaseService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,7 +39,7 @@ public class UserGrpcEndpoint extends UserServiceGrpc.UserServiceImplBase {
  @Override
  public void completeAthleteInvitation(CompleteAthleteInvitationRequest request,
                                        StreamObserver<CompleteAthleteInvitationResponse> observer) {
-  reply(observer, () -> invitations.complete(request), 0, 0);
+  reply(observer, () -> invitations.complete(request), 0, 0, request.getInvitationId(), request.getGeneration());
  }
 
  @Override public void getUserLoginInfoByEmail(GetUserLoginInfoByEmailRequest r,StreamObserver<UserLoginInfoResponse> o){reply(o,()->service.loginByEmail(r.getEmail()),0,0);}
@@ -80,20 +82,28 @@ public class UserGrpcEndpoint extends UserServiceGrpc.UserServiceImplBase {
   }, 0, 0);
  }
  private <T> void reply(StreamObserver<T> out,Supplier<T> work,long userId,long expectedVersion){
+  reply(out,work,userId,expectedVersion,0,0);
+ }
+ private <T> void reply(StreamObserver<T> out,Supplier<T> work,long userId,long expectedVersion,long invitationId,long generation){
   long startedAt=System.nanoTime();
-  Status status=Status.OK;String failureType=null;T response=null;
+  Status status=Status.OK;String failureType=null;Throwable failure=null;T response=null;
   try {response=work.get();out.onNext(response);out.onCompleted();}
-  catch(IllegalArgumentException e){status=Status.INVALID_ARGUMENT.withDescription("Invalid request");}
-  catch(DataIntegrityViolationException e){status=Status.ALREADY_EXISTS.withDescription("Identifier already registered");}
-  catch(StatusRuntimeException e){status=e.getStatus().withDescription("Operation could not be completed").withCause(null);}
-  catch(TransientDataAccessException e){status=Status.UNAVAILABLE.withDescription("Temporary database failure");}
-  catch(Exception e){status=Status.INTERNAL.withDescription("Internal service error");failureType=e.getClass().getSimpleName();}
+  catch(IllegalArgumentException e){status=Status.INVALID_ARGUMENT.withDescription("Invalid request");failure=e;failureType="INVALID_ARGUMENT";}
+  catch(DataIntegrityViolationException e){status=Status.ALREADY_EXISTS.withDescription("Identifier already registered");failure=e;failureType="DATA_INTEGRITY_VIOLATION";}
+  catch(StatusRuntimeException e){
+   status=e.getStatus().withDescription("Operation could not be completed").withCause(null);failure=e;
+   if(e instanceof InvitationRejection rejection){failureType=rejection.reason();if(rejection.invitationId()>0)invitationId=rejection.invitationId();}
+   else failureType=e.getStatus().getCode().name();
+  }
+  catch(TransientDataAccessException e){status=Status.UNAVAILABLE.withDescription("Temporary database failure");failure=e;failureType="TEMPORARY_DATABASE_FAILURE";}
+  catch(Exception e){status=Status.INTERNAL.withDescription("Internal service error");failure=e;failureType=e.getClass().getSimpleName();}
   var call=AuthServiceInterceptor.CALL.get();
   if(call!=null){
    var code=call.isCancelled()?Status.Code.CANCELLED:status.getCode();
    var level=switch(code){
     case OK -> response instanceof ExistsResponse?Level.DEBUG:Level.INFO;
-    case CANCELLED,NOT_FOUND,ALREADY_EXISTS -> Level.DEBUG;
+    case CANCELLED -> Level.DEBUG;
+    case NOT_FOUND,ALREADY_EXISTS -> failure instanceof InvitationRejection || failure instanceof DataIntegrityViolationException ? Level.WARN : Level.DEBUG;
     case INTERNAL,UNKNOWN,DATA_LOSS,UNAVAILABLE -> Level.ERROR;
     default -> Level.WARN;
    };
@@ -113,11 +123,16 @@ public class UserGrpcEndpoint extends UserServiceGrpc.UserServiceImplBase {
     case CreateUserResponse r -> userId=r.getUser().getUserId();
     case ChangeUserPasswordResponse r -> event.addKeyValue("credential_version",r.getCredentialVersion());
     case ExistsResponse r -> event.addKeyValue("exists",r.getExists());
+    case ValidateAthleteInvitationResponse r -> {invitationId=r.getInvitationId();event.addKeyValue("generation",r.getGeneration()).addKeyValue("athlete_id",r.getAthleteId());}
+    case CompleteAthleteInvitationResponse r -> {userId=r.getUserId();event.addKeyValue("athlete_id",r.getAthleteId()).addKeyValue("account_created",r.getAccountCreated());}
     case null, default -> { }
    }
    if(userId>0)event.addKeyValue("user_id",userId);
    if(expectedVersion>0)event.addKeyValue("expected_credential_version",expectedVersion);
+   if(invitationId>0)event.addKeyValue("invitation_id",invitationId);
+   if(generation>0)event.addKeyValue("requested_generation",generation);
    if(failureType!=null)event.addKeyValue("reason",failureType);
+   if(failure!=null)SafeFailureDiagnostics.add(event,failure);
    event.log("User gRPC request finished.");
   }
   if(!status.isOk())out.onError(status.asRuntimeException());

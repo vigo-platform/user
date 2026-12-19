@@ -17,6 +17,8 @@ public interface CoachInvitationRepository extends JpaRepository<CoachInvitation
    """)
  Optional<CoachInvitation> lockActiveByEmail(@Param("email") String email,@Param("now") Instant now);
 
+ boolean existsByEmailIgnoreCaseAndConsumedAtIsNullAndExpiresAtAfter(String email, Instant now);
+
  Optional<CoachInvitation> findByApplicationId(UUID applicationId);
 
  boolean existsByApplicationId(UUID applicationId);

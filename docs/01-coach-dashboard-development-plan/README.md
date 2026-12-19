@@ -16,7 +16,7 @@ Use `lookup` for a preview. On Add, recheck the full normalized email, ownership
 | `ALREADY_ADDED` / `ARCHIVED` | Either | `409` with this coach’s `athleteId`. Open or restore | — |
 | `NOT_ELIGIBLE` | Either | Generic `409`, no account details or write | — |
 
-Only `FOUND` and `NOT_FOUND` set `canBeAdded=true`. Only `FOUND` returns an eligible account profile. Require an active `ATHLETE` with a verified email. Reject self, other roles, suspension and unverified email. Coaches can directly add eligible existing accounts without an invitation, OTP or prior coach-link grant; this also applies to an existing account discovered while editing or sending an invitation for an unlinked row.
+Only `FOUND` and `NOT_FOUND` set `canBeAdded=true`. Only `FOUND` returns an eligible account profile. Require an active `ATHLETE` with a verified email. Reject self, other roles, suspension and unverified email. Coaches can directly add eligible existing accounts without an invitation, OTP or prior coach-link grant; this also applies to an existing account discovered while editing or sending an invitation for an unlinked row. If the coach already has an active unlinked row for this email (for example after another coach’s invitation succeeded), lookup returns `FOUND` with that row’s `athleteId`; Add reuses the row and its description, source and invitation history.
 
 **Proposed validation.** Require an explicit boolean `sendInvitation` on every add. For a person without an account, require both names (1–60 characters each). Use `Identifiers.email` and optional E.164 `phoneNumber`. Reject missing email on send with `400`. For a known account, use its profile and ignore conflicting coach inputs.
 
@@ -42,22 +42,34 @@ The invitee enters **code, OTP, then password**. For a new account, read both na
 
 | Step | Contract and durable effect |
 |---|---|
-| Start | Validate `email + code` against a live invitation. Send OTP to the stored email. Return `sessionId`, `maskedEmail` and `otpExpiresAt`. Only the session enters `OTP_PENDING`. |
+| Start | Validate `email + code` against the selected live invitation; check roster, coach, existing-account eligibility and coach-approval signup conflicts before OTP. Send OTP to the stored email. Return `sessionId`, `maskedEmail` and `otpExpiresAt`. Only the session enters `OTP_PENDING`. |
 | Verify | Consume the OTP. Return `OTP_VERIFIED`, `nextStep`, `registrationToken` and `expiresIn=900`. Bind the token to session, invitation version, email and purpose. The athlete remains `INVITED` and invitation `PENDING`. |
-| Complete | Accept only `registrationToken + password`. For `SET_PASSWORD` Auth validates and hashes the new password. For `ENTER_PASSWORD` it checks the current one without resetting it. Recheck account identity, role, permission and invitation under lock. |
-| Commit | In one User transaction, create or reuse the account, attach the original row, record `ACCEPTED / DIRECT_OTP` and mark the session `COMPLETED`. Return `201` for new or `200` for existing, with `athleteId`, `userId`, `status=CONNECTED` and `invitationStatus=ACCEPTED`. No login token. |
+| Complete | Accept only `registrationToken + password`. For `SET_PASSWORD` Auth validates and hashes the new password. For `ENTER_PASSWORD` it checks the current one without resetting it. Recheck account identity, eligibility and the selected `invitationId + generation + email` under lock. |
+| Commit | In one User transaction, create or reuse the account, attach the original row, record `ACCEPTED / DIRECT_OTP`, revoke all other `PENDING` invitations for that email with reason `ACCOUNT_REGISTERED`, and mark the Auth session `COMPLETED`. Other roster rows remain unlinked. Return `201` for new or `200` for existing, with `athleteId`, `userId`, `status=CONNECTED` and `invitationStatus=ACCEPTED`. No login token. |
 
 Wrong password, abandonment or token expiry leaves account, link and invitation untouched. Restart after expiry. If another signup won the race, return `409` and refresh. Never overwrite credentials. Replaying a successful completion with the same proof returns its stored result.
 
 ### Without a code
 
-Auth’s `RegistrationService.complete` calls `UserGrpcEndpoint.createUser`. In `CredentialService.create`, preserve the current coach-approval branch. After `users.saveAndFlush` and before `UserRegistered`, run `AthleteLinkService` in the same transaction for active athletes with verified email. Skip phone-only signup and coach creation.
+Auth’s `RegistrationService.complete` calls `UserGrpcEndpoint.createUser`. Preserve the existing coach-approval branch and ordinary account creation. On successful email signup, revoke every `PENDING` athlete invitation for the normalized email with reason `ACCOUNT_REGISTERED` in the same transaction. Do not link any coach automatically. Phone-only signup has no email cleanup.
 
-1. Match **every** eligible coach row by normalized email. Require an active approved coach, an unarchived, unlinked row, matching destination, confirmed send, `PENDING`, `expiresAt > now` and the signup consent specified in v3.1.
-2. Lock in row-ID order and recheck. Set `user_id` and `linked_at`. Record `ACCEPTED / INDIRECT_SIGNUP`, account and time. Cancel open sessions. Never touch manual-only, revoked, expired or unsent rows.
-3. For an invited signup, finish the chosen invitation first, then apply the same rule to the others. Never overwrite the first acceptance method. Refresh both dashboard lists on focus and poll visible pending rows every 30 seconds.
+**Multiple invitations.** One email may have simultaneous invitations from different coaches. Prior `REVOKED`, `EXPIRED` or `ACCEPTED` history does not invalidate a selected live invitation. On acceptance only the selected invitation becomes `ACCEPTED`; every other row still marked `PENDING` becomes `REVOKED`, including rows whose expiry time has already passed. Previously closed rows remain unchanged. Other coaches explicitly connect the existing account through lookup and Add, reusing their unlinked roster rows.
 
-**Example** · A and B sent valid invitations. C saved a manual record. With consent, ordinary signup accepts A and B indirectly. Using A’s code accepts A directly and B indirectly. C remains manual. Neither path creates a subscription.
+**Example** · A and B have pending invitations. A’s code creates/links the account for A, revokes B’s invitation, and leaves B’s roster row unlinked. Ordinary signup revokes both without linking either. Neither path creates a subscription.
+
+**Operational diagnostics.** The structured JSON events below use the existing trace/span correlation and record `operation`, `phase` (where applicable), `duration_ms` and `result`. Known invitation, athlete, coach and user IDs, `stream_id`, generation, status and expiry let operators follow the same invitation across requests and the outbox. Public errors remain generic.
+
+| Event | Diagnostic purpose |
+|---|---|
+| `athlete_invitation_issued` | Issued/rotated generation; `delivery_status=QUEUED` means saved to the outbox, not delivered by SMTP. |
+| `athlete_invitation_validated` / `athlete_invitation_rejected` | `stage=VALIDATE` or `COMPLETE`, exact reason and gRPC status (e.g. `INVITATION_GENERATION_MISMATCH`, `INVITATION_REVOKED_ACCOUNT_REGISTERED`, `ACCOUNT_INACTIVE`). |
+| `athlete_invitation_acceptance_completed` | Confirmed transaction outcome, `account_created`, `idempotent_replay`, and the number of competing invitations revoked on a new acceptance. |
+| `athlete_invitation_failed` / `grpc_request_completed` | Unexpected failure, safe exception type, SQL state and constraint identifier when available. |
+| `coach_athlete_lookup` | Lookup status, `can_be_added` and exact eligibility reason; `SUCCESS` means the lookup itself completed. |
+| `coach_athlete_write_completed` / `coach_invitation_write_completed` | Roster changes and coach invitation outcomes, including rejection reason. |
+| `user_registration_completed` / `user_registration_failed` | Ordinary registration, revoked invitation count and failure phase. |
+
+Successful writes are logged after commit. No raw email, OTP, password hash, completion key, invitation code or token is added to these events; raw Hibernate JDBC error messages are disabled because they may include failing-row data. Search in Kibana by `event: "athlete_invitation_rejected" and invitation_id: 3` or by Trace ID to follow a request across services.
 
 ## 3. PostgreSQL and JPA
 
@@ -75,7 +87,7 @@ One coach owns many rows. A row links to zero or one user and has many historica
 - Unique `(coach_id,email)` and `(coach_id,user_id)` when populated, including archived rows. One live grant per pair. Index `(coach_id,archived_at,created_at,id)` and pending `(email,expires_at)`. Allow one `PENDING` invite per row and one active `(email,code_hmac)`. Expire stale entries before insert.
 - Require all three acceptance fields exactly when `ACCEPTED`. Expose `acceptanceMethod`, `acceptedAt` and `acceptedUserId` in coach history. A direct add sets `link_method=EXISTING_ACCOUNT` with no fabricated invitation. Keep initial `source` as `COACH_ADDED` or `PURCHASE` forever.
 - Derive roster status from a link first, then the latest invitation. Map pending, expired, revoked or absent to `INVITED`, `INVITATION_EXPIRED`, `INVITATION_REVOKED` or `MANUAL`. Evaluate expiry at read time. Archive is independent.
-- **Coach link grants.** Retain `coach_link_grants` and the existing `grantCoachId` opt-in through `PUT /api/v1/users/me` for compatibility and recording explicit consent. Successful acceptance with a code still records consent for the selected coach. No grant is required or created when a coach adds an existing eligible account directly. The proposed ordinary signup reconciliation with recorded consent is separate from direct roster addition.
+- **Coach link grants.** Retain `coach_link_grants` and the existing `grantCoachId` opt-in through `PUT /api/v1/users/me` for compatibility and recording explicit consent. Successful acceptance with a code still records consent for the selected coach. No grant is required or created when a coach adds an existing eligible account directly. Ordinary signup revokes pending invitations; no reconciliation or automatic linking is performed.
 - **Names.** Current `users` stores only `display_name`. Add nullable `first_name` and `last_name` in V22. Preserve legacy display names without guessing a split. Require both names on unlinked roster rows.
 
 ## 4. Rules shared across endpoints
@@ -88,7 +100,7 @@ One coach owns many rows. A row links to zero or one user and has many historica
 
 **Concurrent requests.** Serialize signup and add by normalized email before lookup, then lock account, roster, invitation and session in order. Never wait for SMTP or Auth under a DB lock. Use `EXPIRED` for timed-out sessions and `CANCELLED` for invalidated ones.
 
-**Auth integration.** Add optional signup consent evidence to the next `users-grpc-contract` release after 3.1.1. For direct acceptance, keep the Auth proof bound to the session and generation. Pass the selected invitation into the shared creation logic so the ordinary signup hook cannot accept it first. Store a digest of the completion key and the result in the same commit. A retry can recover a lost response without creating another account.
+**Auth integration.** Use `users-grpc-contract:3.2.0` unchanged. For direct acceptance, keep the Auth proof bound to the session and generation. Invite-only account creation joins the acceptance transaction and defers cleanup until the selected invitation has been accepted. Store a digest of the completion key and the result in the same commit. A retry can recover a lost response without creating another account.
 
 **Purchases.** In `PlanPurchaseStore.activate`, after settlement validation, upsert by coach and account, then matching unlinked verified email. Preserve the row and its source. Use `PURCHASE` for new rows, restore on a fresh paid term and revoke obsolete invitations with `PURCHASE_LINKED`. Keep `ATHLETE_HAS_ACTIVE_COACH` at preparation and settlement. Checkout and callback replays create nothing.
 
@@ -98,7 +110,7 @@ One coach owns many rows. A row links to zero or one user and has many historica
 |---|---|---|
 | 1 · Roster | V22, grants, lookup, add without sending, list, detail, edit, archive and restore. Backfill one row per existing live subscription pair with a repeatable insert. | Two simultaneous adds produce one row. Another coach gets `404`. Existing athletes need no code. |
 | 2 · Mail | V23–V24, create with invite, outbox, Notification handler, histories, resend and revoke. | Queue atomically; an old code cannot reactivate a replaced invite. Notification handles email retries; receipts are deferred. |
-| 3 · Signup | Wire `AthleteLinkService` to verified signup, saved consent and late receipts. Add the dashboard refresh. | Ordinary signup links A and B only. Concurrent creation leaves no duplicate. |
+| 3 · Signup | Revoke pending athlete invitations on successful email signup; never auto-link. Add the dashboard refresh. | Ordinary signup revokes A and B, leaving both rows unlinked. Concurrent creation leaves no duplicate. |
 | 4 · Acceptance | Add private Auth challenge and password-proof operations. User verifies a short-lived Auth proof, reuses account creation inside the final transaction and saves the result for retries. | Only the session changes at OTP. Test the direct A/B/C case, wrong password, archive, parallel completions and lost responses. |
 | 5 · Settlement and release | Integrate settlement, reconcile historical pairs again, update Bruno and enable writes after end-to-end checks. | Replayed payments preserve the row. Another coach’s live subscription still blocks purchase. |
 
@@ -123,10 +135,10 @@ Prefix every path with `{base_url}`. In `SecurityConfig` explicitly allow these 
 | `GET` | `/api/v1/coaches/me/athlete-invitations/{invitationId}` | 200 | 2 |
 | `POST` | `/api/v1/coaches/me/athlete-invitations/{invitationId}/resend` | 200 | 2 |
 | `POST` | `/api/v1/coaches/me/athlete-invitations/{invitationId}/revoke` | 204 | 2 |
-| `POST` | `/api/v1/users/athlete-invitations/acceptance-sessions` | 201 | 4 |
-| `POST` | `/api/v1/users/athlete-invitations/acceptance-sessions/{sessionId}/verify-otp` | 200 | 4 |
-| `POST` | `/api/v1/users/athlete-invitations/acceptance-sessions/{sessionId}/complete-registration` | 201 / 200 | 4 |
-| `POST` | `/api/v1/users/athlete-invitations/acceptance-sessions/{sessionId}/resend-otp` | 200 | 4 |
+| `POST` | `/api/v1/auth/athlete-invitations/acceptance-sessions` | 201 | 4 |
+| `POST` | `/api/v1/auth/athlete-invitations/acceptance-sessions/{sessionId}/verify-otp` | 200 | 4 |
+| `POST` | `/api/v1/auth/athlete-invitations/acceptance-sessions/{sessionId}/complete-registration` | 201 / 200 | 4 |
+| `POST` | `/api/v1/auth/athlete-invitations/acceptance-sessions/{sessionId}/resend-otp` | 200 | 4 |
 
 - Lists default to `page=0&size=20&sort=createdAt,desc`. Cap at 100 and break ties by ID. Search `q` across normalized names, email, phone or exact roster ID. Combine filters with AND. Use `status`, `source`, `archived=false` on the roster and `status`, `athleteId` on invitation history.
 - Allow `resend-otp` only in `OTP_PENDING`. Invalidate the prior OTP. Return `400` for bad input or OTP, `401` for invalid token or current password, `409` for invalid state and `503` for temporary dependency failure. Retry interrupted completion with the same proof.

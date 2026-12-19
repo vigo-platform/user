@@ -26,5 +26,8 @@ public interface CoachAthleteRepository extends JpaRepository<CoachAthlete, Long
     Optional<CoachAthlete> findForUpdateByCoachIdAndUserId(long coachId, long userId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<CoachAthlete> findForUpdateByCoachIdAndEmail(long coachId, String email);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<CoachAthlete> findByCoachIdAndEmailAndUserIdIsNull(long coachId, String email);
 }

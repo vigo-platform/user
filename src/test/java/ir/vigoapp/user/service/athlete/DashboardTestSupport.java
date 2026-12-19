@@ -13,6 +13,7 @@ import org.h2.tools.SimpleResultSet;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.ProducerListener;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +31,8 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.sql.ResultSet;
 import java.sql.Types;
+import java.util.Map;
+import java.util.List;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,7 +43,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.url=jdbc:h2:mem:dashboard;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=VALUE",
         "spring.datasource.username=sa", "spring.datasource.password=",
         "spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=create-drop",
-        "spring.kafka.bootstrap-servers=localhost:9092", "app.outbox.enabled=false"})
+        "spring.kafka.bootstrap-servers=localhost:9092", "app.outbox.enabled=false", "app.credentials-max-age=P90D"})
 @AutoConfigureMockMvc
 @ExtendWith(OutputCaptureExtension.class)
 public abstract class DashboardTestSupport {
@@ -75,17 +78,36 @@ public abstract class DashboardTestSupport {
         return result;
     }
 
+    boolean usesH2() { return true; }
+
+    List<String> matchingLogs(CapturedOutput output, Map<String, ?> fields) {
+        return output.getAll().lines().filter(line -> {
+            // Support both the host key/value console and the Docker JSON encoder.
+            if (line.startsWith("{") && line.contains("\"event\":")) {
+                var object = json.readTree(line);
+                return fields.entrySet().stream().allMatch(entry -> {
+                    var node = object.get(entry.getKey());
+                    return node != null && String.valueOf(entry.getValue()).equals(node.asString());
+                });
+            }
+            return fields.entrySet().stream().allMatch(entry ->
+                    line.contains(entry.getKey() + "=\"" + entry.getValue() + "\""));
+        }).toList();
+    }
+
     @BeforeEach
     void setup() throws Exception {
-        db.execute("CREATE ALIAS IF NOT EXISTS hashtextextended FOR 'ir.vigoapp.user.service.athlete.DashboardTestSupport.hash'");
-        db.execute("CREATE ALIAS IF NOT EXISTS pg_advisory_xact_lock FOR 'ir.vigoapp.user.service.athlete.DashboardTestSupport.noLock'");
-        db.execute("""
+        if (usesH2()) {
+            db.execute("CREATE ALIAS IF NOT EXISTS hashtextextended FOR 'ir.vigoapp.user.service.athlete.DashboardTestSupport.hash'");
+            db.execute("CREATE ALIAS IF NOT EXISTS pg_advisory_xact_lock FOR 'ir.vigoapp.user.service.athlete.DashboardTestSupport.noLock'");
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS outbox (event_id UUID, aggregate_id VARCHAR, aggregate_version BIGINT,
                 payload TEXT, occurred_at TIMESTAMP WITH TIME ZONE, UNIQUE(aggregate_id, aggregate_version))
                 """);
-        db.execute(new ClassPathResource("db/migration/V24__athlete_invitation_signing_key.sql")
+            db.execute(new ClassPathResource("db/migration/V24__athlete_invitation_signing_key.sql")
                 .getContentAsString(UTF_8).replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "));
-        for (String table : new String[]{"outbox", "athlete_invitation_signing_key", "athlete_invitations", "coach_athletes", "coach_link_grants",
+        }
+        for (String table : new String[]{"outbox", "athlete_invitation_signing_key", "athlete_invitations", "coach_athletes", "coach_link_grants", "coach_invitations",
                 "coach_profiles", "users"}) db.update("DELETE FROM " + table);
         coach = coach("coach@example.test");
         other = coach("second@example.test");

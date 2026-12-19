@@ -94,7 +94,8 @@ class CoachApplicationWorkflowTest {
         var experienceRows = factory.getRepository(CoachExperienceRepository.class);
         service = new CoachApplicationService(applications, tokens, invitations, certificateRows, experienceRows,
                 users, outbox, json, Duration.ofDays(30), Duration.ofDays(90));
-        credentials = new CredentialService(users, outbox, Duration.ZERO, invitations, applications, coaches);
+        credentials = new CredentialService(users, outbox, Duration.ZERO, invitations, applications, coaches,
+                factory.getRepository(ir.vigoapp.user.repository.athlete.AthleteInvitationRepository.class));
         tx = new TransactionTemplate(new JpaTransactionManager(entityManagerFactory));
     }
 

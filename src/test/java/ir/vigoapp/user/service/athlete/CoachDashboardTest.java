@@ -10,6 +10,7 @@ import tools.jackson.databind.JsonNode;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -55,7 +56,7 @@ class CoachDashboardTest extends DashboardTestSupport {
     }
 
     @Test
-    void wrongRoleSuspendedAndUnverifiedAccountsRemainIneligible() throws Exception {
+    void wrongRoleSuspendedAndUnverifiedAccountsRemainIneligible(CapturedOutput output) throws Exception {
         account("coach-role@example.test", Role.COACH);
         account("admin@example.test", Role.ADMIN);
         var suspended = account("suspended@example.test", Role.ATHLETE);
@@ -75,6 +76,12 @@ class CoachDashboardTest extends DashboardTestSupport {
             assertThat(error.get("code").asString()).isEqualTo("NOT_ELIGIBLE");
         }
         assertThat(db.queryForObject("SELECT COUNT(*) FROM coach_athletes", Integer.class)).isZero();
+        for (String reason : List.of("SELF_ACCOUNT", "ACCOUNT_ROLE_INVALID", "ACCOUNT_INACTIVE", "ACCOUNT_EMAIL_UNVERIFIED")) {
+            assertThat(matchingLogs(output, Map.of("event", "coach_athlete_lookup", "coach_id", coach,
+                    "lookup_status", "NOT_ELIGIBLE", "can_be_added", false, "reason", reason))).isNotEmpty();
+            assertThat(matchingLogs(output, Map.of("event", "coach_athlete_write_completed", "coach_id", coach,
+                    "result", "REJECTED", "error_code", "NOT_ELIGIBLE", "reason", reason))).isNotEmpty();
+        }
     }
 
     @Test
@@ -92,8 +99,8 @@ class CoachDashboardTest extends DashboardTestSupport {
 
     @Test
     void resendingInvitationLinksNewlyRegisteredAccountWithoutGrant() throws Exception {
-        var added = call(post(ROWS).content(ADD), 201);
-        var user = account("ali@example.test", Role.ATHLETE);
+        var added = call(post(ROWS).content(ADD.replace(" Ali@Example.test ", "late-account@example.test")), 201);
+        var user = account("late-account@example.test", Role.ATHLETE);
         var failure = call(post(MAIL + "/" + added.get("invitation").get("id") + "/resend"), 409);
         assertThat(failure.get("code").asString()).isEqualTo("ACCOUNT_ALREADY_EXISTS");
         var connected = call(get(ROWS + "/" + added.get("athlete").get("id")), 200);

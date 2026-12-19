@@ -6,6 +6,7 @@ import ir.vigoapp.user.repository.CoachApplicationRepository;
 import ir.vigoapp.user.repository.CoachInvitationRepository;
 import ir.vigoapp.user.repository.CoachRepository;
 import ir.vigoapp.user.repository.UserRepository;
+import ir.vigoapp.user.repository.athlete.AthleteInvitationRepository;
 import ir.vigoapp.user.service.*;
 import ir.vigoapp.contracts.user.v1.*;
 import org.junit.jupiter.api.*;
@@ -17,7 +18,8 @@ import static org.mockito.Mockito.*;
 class CredentialServiceTest {
  UserRepository users=mock(UserRepository.class);OutboxWriter events=mock(OutboxWriter.class);
  CoachInvitationRepository invitations=mock(CoachInvitationRepository.class);CoachApplicationRepository applications=mock(CoachApplicationRepository.class);CoachRepository coaches=mock(CoachRepository.class);
- CredentialService service=new CredentialService(users,events,Duration.ZERO,invitations,applications,coaches);
+ AthleteInvitationRepository athleteInvitations=mock(AthleteInvitationRepository.class);
+ CredentialService service=new CredentialService(users,events,Duration.ZERO,invitations,applications,coaches,athleteInvitations);
  @Test void canonicalIdentifiersAndInvalidInputs(){
   assertThat(Identifiers.email(" Alice@EXAMPLE.COM ")).isEqualTo("alice@example.com");
   assertThat(Identifiers.phone(" +989121234567 ")).isEqualTo("+989121234567");
@@ -40,12 +42,24 @@ class CredentialServiceTest {
   assertThat(capture.getValue().getFirstName()).isEqualTo("A");
   assertThat(capture.getValue().getLastName()).isEqualTo("B");
   verify(users).serializeEmail("a@example.com");
+  verify(athleteInvitations).revokePendingForRegistration(eq("a@example.com"),eq(0L),any());
   verify(events).emit(eq(capture.getValue()),eq("UserRegistered"),argThat(data->capture.getValue().getId().equals(data.get("user_id"))));
  }
  @Test void phoneOnlySignupDoesNotInventVerifiedEmailOrPhone(){
   when(users.saveAndFlush(any())).thenAnswer(i->{UserAccount u=i.getArgument(0);u.setId(8L);return u;});
   var response=service.create(CreateUserRequest.newBuilder().setPhone("+989121234567").setFirstName("A").setLastName("B").setPasswordHash("synthetic").build());
   assertThat(response.hasEmail()).isFalse();assertThat(response.getEmailVerified()).isFalse();assertThat(response.getPhoneVerified()).isFalse();
+  verifyNoInteractions(athleteInvitations);
+ }
+ @Test void existingEmailIsRejectedAfterAcquiringSignupLock(){
+  when(users.existsByEmail("existing@example.com")).thenReturn(true);
+  var request=CreateUserRequest.newBuilder().setEmail(" Existing@Example.com ").setFirstName("A")
+   .setLastName("B").setPasswordHash("encoded").build();
+  assertThatThrownBy(()->service.create(request)).isInstanceOf(io.grpc.StatusRuntimeException.class)
+   .satisfies(e->assertThat(io.grpc.Status.fromThrowable(e).getCode()).isEqualTo(io.grpc.Status.Code.ALREADY_EXISTS));
+  var order=inOrder(users);order.verify(users).serializeEmail("existing@example.com");
+  order.verify(users).existsByEmail("existing@example.com");
+  verify(users,never()).saveAndFlush(any());verifyNoInteractions(athleteInvitations,events);
  }
  @Test void expirationIsIndependentAndDisabledByDefault(){
   Instant now=Instant.now();assertThat(CredentialService.expired(now.minus(Duration.ofDays(500)),now,Duration.ZERO)).isFalse();
@@ -54,7 +68,7 @@ class CredentialServiceTest {
  }
  @Test void accountResponsesPopulateExpirationAndNumericId(){
   var u=new UserAccount();u.setId(5L);u.setEmail("a@example.com");u.setDisplayName("A B");u.replacePassword("unchanged");u.setCredentialsChangedAt(Instant.now().minus(Duration.ofDays(100)));
-  service=new CredentialService(users,events,Duration.ofDays(90),invitations,applications,coaches);when(users.findById(5L)).thenReturn(Optional.of(u));when(users.findByEmail(u.getEmail())).thenReturn(Optional.of(u));
+  service=new CredentialService(users,events,Duration.ofDays(90),invitations,applications,coaches,athleteInvitations);when(users.findById(5L)).thenReturn(Optional.of(u));when(users.findByEmail(u.getEmail())).thenReturn(Optional.of(u));
   var login=service.loginByEmail("A@example.com");assertThat(login.getPasswordHash()).isEqualTo("unchanged");assertThat(login.getUser().getUserId()).isEqualTo(u.getId());
   assertThat(service.byId(5).getCredentialsExpired()).isTrue();assertThat(service.loginById(5).getUser().getCredentialsExpired()).isTrue();
  }
