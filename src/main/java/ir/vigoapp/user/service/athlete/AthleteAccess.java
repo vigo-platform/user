@@ -9,7 +9,6 @@ import ir.vigoapp.user.entity.athlete.CoachAthlete;
 import ir.vigoapp.user.repository.CoachRepository;
 import ir.vigoapp.user.repository.UserRepository;
 import ir.vigoapp.user.repository.athlete.CoachAthleteRepository;
-import ir.vigoapp.user.repository.athlete.CoachLinkGrantRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -21,7 +20,6 @@ class AthleteAccess {
     private final CoachRepository coaches;
     private final UserRepository users;
     private final CoachAthleteRepository athletes;
-    private final CoachLinkGrantRepository grants;
 
     void requireCoach(long id) {
         var coach = coaches.findByUserId(id).orElseThrow(ApiException::forbidden);
@@ -30,9 +28,9 @@ class AthleteAccess {
     }
 
     boolean eligible(long coach, UserAccount user) {
+        // Adding an existing athlete to a coach's roster does not require prior consent.
         return user.getId() != coach && user.getRole() == Role.ATHLETE
-                && user.getStatus() == AccountStatus.ACTIVE && user.isEmailVerified()
-                && grants.existsByCoachIdAndUserIdAndRevokedAtIsNull(coach, user.getId());
+                && user.getStatus() == AccountStatus.ACTIVE && user.isEmailVerified();
     }
 
     Optional<UserAccount> account(String email, boolean lock) {

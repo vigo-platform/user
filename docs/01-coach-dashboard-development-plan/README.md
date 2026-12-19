@@ -6,7 +6,7 @@
 
 ## 1. Adding an athlete
 
-Use `lookup` for a preview. On Add, recheck the full normalized email, ownership, account eligibility and permission in the write transaction. Derive the coach from the token. Never identify an account by name or phone.
+Use `lookup` for a preview. On Add, recheck the full normalized email, ownership and account eligibility in the write transaction. Derive the coach from the token. Never identify an account by name or phone.
 
 | Lookup result | Send invitation | Result of Add | `invitationResult` |
 |---|---|---|---|
@@ -16,7 +16,7 @@ Use `lookup` for a preview. On Add, recheck the full normalized email, ownership
 | `ALREADY_ADDED` / `ARCHIVED` | Either | `409` with this coach’s `athleteId`. Open or restore | — |
 | `NOT_ELIGIBLE` | Either | Generic `409`, no account details or write | — |
 
-Only `FOUND` and `NOT_FOUND` set `canBeAdded=true`. Only `FOUND` returns a permitted profile. Require an active `ATHLETE`, verified email and prior permission for this coach as specified in v3.1. Reject self, other roles, suspension and missing permission. The checkbox cannot grant permission.
+Only `FOUND` and `NOT_FOUND` set `canBeAdded=true`. Only `FOUND` returns an eligible account profile. Require an active `ATHLETE` with a verified email. Reject self, other roles, suspension and unverified email. Coaches can directly add eligible existing accounts without an invitation, OTP or prior coach-link grant; this also applies to an existing account discovered while editing or sending an invitation for an unlinked row.
 
 **Proposed validation.** Require an explicit boolean `sendInvitation` on every add. For a person without an account, require both names (1–60 characters each). Use `Identifiers.email` and optional E.164 `phoneNumber`. Reject missing email on send with `400`. For a known account, use its profile and ignore conflicting coach inputs.
 
@@ -75,7 +75,7 @@ One coach owns many rows. A row links to zero or one user and has many historica
 - Unique `(coach_id,email)` and `(coach_id,user_id)` when populated, including archived rows. One live grant per pair. Index `(coach_id,archived_at,created_at,id)` and pending `(email,expires_at)`. Allow one `PENDING` invite per row and one active `(email,code_hmac)`. Expire stale entries before insert.
 - Require all three acceptance fields exactly when `ACCEPTED`. Expose `acceptanceMethod`, `acceptedAt` and `acceptedUserId` in coach history. A direct add sets `link_method=EXISTING_ACCOUNT` with no fabricated invitation. Keep initial `source` as `COACH_ADDED` or `PURCHASE` forever.
 - Derive roster status from a link first, then the latest invitation. Map pending, expired, revoked or absent to `INVITED`, `INVITATION_EXPIRED`, `INVITATION_REVOKED` or `MANUAL`. Evaluate expiry at read time. Archive is independent.
-- **Permission.** No prior grant exists in the current schema. Propose an authenticated opt-in through `PUT /api/v1/users/me` for a specific coach. During signup, show matching coaches on the password screen after OTP. Successful direct completion grants permission for the chosen coach. Other coaches require recorded consent. Save consent with the verified registration, then reconcile those pairs automatically. No extra profile fields.
+- **Coach link grants.** Retain `coach_link_grants` and the existing `grantCoachId` opt-in through `PUT /api/v1/users/me` for compatibility and recording explicit consent. Successful acceptance with a code still records consent for the selected coach. No grant is required or created when a coach adds an existing eligible account directly. The proposed ordinary signup reconciliation with recorded consent is separate from direct roster addition.
 - **Names.** Current `users` stores only `display_name`. Add nullable `first_name` and `last_name` in V22. Preserve legacy display names without guessing a split. Require both names on unlinked roster rows.
 
 ## 4. Rules shared across endpoints

@@ -1,5 +1,7 @@
 package ir.vigoapp.user.service.athlete;
 
+import ir.vigoapp.user.domain.AccountStatus;
+import ir.vigoapp.user.domain.Role;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -14,6 +16,94 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 class CoachDashboardTest extends DashboardTestSupport {
+    @Test
+    void existingAthleteCanBeLookedUpAndAddedWithoutGrant() throws Exception {
+        var user = account("ali@example.test", Role.ATHLETE);
+        var lookup = call(post(ROWS + "/lookup").content("""
+                {"email":" Ali@Example.test "}
+                """), 200);
+        assertThat(lookup.get("status").asString()).isEqualTo("FOUND");
+        assertThat(lookup.get("canBeAdded").booleanValue()).isTrue();
+        assertThat(lookup.get("user").get("id").asLong()).isEqualTo(user.getId());
+
+        var added = call(post(ROWS).content(ADD), 201);
+        var row = added.get("athlete");
+        assertThat(row.get("userId").asLong()).isEqualTo(user.getId());
+        assertThat(row.get("status").asString()).isEqualTo("CONNECTED");
+        assertThat(row.get("firstName").asString()).isEqualTo("Registered");
+        assertThat(added.get("invitation").isNull()).isTrue();
+        assertThat(db.queryForObject("SELECT link_method FROM coach_athletes WHERE id=?", String.class,
+                row.get("id").asLong())).isEqualTo("EXISTING_ACCOUNT");
+
+        var duplicate = call(post(ROWS + "/lookup").content("""
+                {"email":"ali@example.test"}
+                """), 200);
+        assertThat(duplicate.get("status").asString()).isEqualTo("ALREADY_ADDED");
+        assertThat(duplicate.get("canBeAdded").booleanValue()).isFalse();
+        assertThat(duplicate.get("athleteId")).isEqualTo(row.get("id"));
+        call(post(ROWS).content(ADD), 409);
+
+        // Roster membership is scoped to the owning coach, not exclusive across coaches.
+        callAs(get(ROWS + "/" + row.get("id")), other, "COACH", 404);
+        var second = callAs(post(ROWS).content(ADD.replace(":true", ":false")), other, "COACH", 201);
+        assertThat(second.get("athlete").get("userId").asLong()).isEqualTo(user.getId());
+        assertThat(second.get("athlete").get("status").asString()).isEqualTo("CONNECTED");
+        assertThat(second.get("invitation").isNull()).isTrue();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM coach_link_grants", Integer.class)).isZero();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM athlete_invitations", Integer.class)).isZero();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM outbox", Integer.class)).isZero();
+    }
+
+    @Test
+    void wrongRoleSuspendedAndUnverifiedAccountsRemainIneligible() throws Exception {
+        account("coach-role@example.test", Role.COACH);
+        account("admin@example.test", Role.ADMIN);
+        var suspended = account("suspended@example.test", Role.ATHLETE);
+        suspended.setStatus(AccountStatus.SUSPENDED);
+        users.saveAndFlush(suspended);
+        var unverified = account("unverified@example.test", Role.ATHLETE);
+        unverified.setEmailVerified(false);
+        users.saveAndFlush(unverified);
+
+        for (String email : List.of("coach@example.test", "coach-role@example.test", "admin@example.test",
+                "suspended@example.test", "unverified@example.test")) {
+            var lookup = call(post(ROWS + "/lookup").content("{\"email\":\"" + email + "\"}"), 200);
+            assertThat(lookup.get("status").asString()).isEqualTo("NOT_ELIGIBLE");
+            assertThat(lookup.get("canBeAdded").booleanValue()).isFalse();
+            assertThat(lookup.get("user").isNull()).isTrue();
+            var error = call(post(ROWS).content(ADD.replace(" Ali@Example.test ", email)), 409);
+            assertThat(error.get("code").asString()).isEqualTo("NOT_ELIGIBLE");
+        }
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM coach_athletes", Integer.class)).isZero();
+    }
+
+    @Test
+    void editingManualAthleteCanConnectExistingAccountWithoutGrant() throws Exception {
+        var manual = call(post(ROWS).content(ADD.replace(":true", ":false")), 201);
+        var user = account("registered@example.test", Role.ATHLETE);
+        var connected = call(patch(ROWS + "/" + manual.get("athlete").get("id")).content("""
+                {"email":"registered@example.test"}
+                """), 200);
+        assertThat(connected.get("userId").asLong()).isEqualTo(user.getId());
+        assertThat(connected.get("id")).isEqualTo(manual.get("athlete").get("id"));
+        assertThat(connected.get("status").asString()).isEqualTo("CONNECTED");
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM coach_link_grants", Integer.class)).isZero();
+    }
+
+    @Test
+    void resendingInvitationLinksNewlyRegisteredAccountWithoutGrant() throws Exception {
+        var added = call(post(ROWS).content(ADD), 201);
+        var user = account("ali@example.test", Role.ATHLETE);
+        var failure = call(post(MAIL + "/" + added.get("invitation").get("id") + "/resend"), 409);
+        assertThat(failure.get("code").asString()).isEqualTo("ACCOUNT_ALREADY_EXISTS");
+        var connected = call(get(ROWS + "/" + added.get("athlete").get("id")), 200);
+        assertThat(connected.get("userId").asLong()).isEqualTo(user.getId());
+        assertThat(connected.get("status").asString()).isEqualTo("CONNECTED");
+        assertThat(db.queryForObject("SELECT status FROM athlete_invitations", String.class)).isEqualTo("REVOKED");
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM outbox", Integer.class)).isOne();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM coach_link_grants", Integer.class)).isZero();
+    }
+
     @Test
     void createsAndReadsAnInvitation() throws Exception {
         var added = call(post(ROWS).content(ADD), 201);
