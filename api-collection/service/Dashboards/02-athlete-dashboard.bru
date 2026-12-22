@@ -1,0 +1,37 @@
+meta {
+  name: Athlete dashboard
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{base_url}}/api/v1/users/me/dashboard
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Athlete dashboard", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    for (const count of Object.values(data.statistics)) expect(count).to.be.a("number").and.at.least(0);
+    expect(data.statistics).to.have.all.keys("activeSubscriptions","expiringSubscriptions");
+    expect(data.actionRequired).to.have.all.keys("pendingAssessments","pendingPrograms");
+    expect(data.recentActivity.lastFivePrograms.length).to.be.at.most(5);
+    for (const row of data.recentActivity.lastFivePrograms) {
+      expect(row.programRevision).to.be.above(0);
+      expect(row.publishedServices).to.be.an("array").and.not.empty;
+      expect(row).not.to.have.any.keys("description","fileId","url","draftServices");
+    }
+  });
+}
+
+docs {
+  ATHLETE. Latest active deliveries across all coaches. Use the subscription ID and published service for 49. 401 or 403 on denied access.
+}

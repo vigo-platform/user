@@ -21,7 +21,7 @@ tests {
     const { data } = res.getBody();
     expect(data).to.be.an("array");
     for (const plan of data) {
-      expect(plan).to.include.all.keys("planId", "isActive", "isArchived", "featureIds", "features", "fieldValues");
+      expect(plan).to.include.all.keys("planId", "privateOnly", "structureLocked", "isActive", "isArchived", "featureIds", "features", "fieldValues");
       for (const feature of plan.features) expect(feature).to.include.all.keys("id", "code", "label");
       for (const field of plan.fieldValues) expect(field).to.include.all.keys("fieldId", "code", "label", "value");
     }

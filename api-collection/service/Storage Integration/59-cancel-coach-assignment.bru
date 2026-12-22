@@ -1,0 +1,27 @@
+meta {
+  name: 59 Cancel coach assignment
+  type: http
+  seq: 20
+}
+
+patch {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{cancel_subscription_id}}/cancel
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Cancel coach assignment", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { data } = res.getBody();
+    expect(data.workflow_status).to.equal("CANCELLED");
+  });
+}
+
+docs {
+  COACH. Stops access for this manual subscription. Use a disposable test term. Repeating cancellation is safe.
+}

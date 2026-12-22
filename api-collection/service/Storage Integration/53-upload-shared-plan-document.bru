@@ -1,0 +1,39 @@
+meta {
+  name: 53 Upload and attach a shared document
+  type: http
+  seq: 14
+}
+
+post {
+  url: {{base_url}}/api/v1/plans/{{plan_id}}/file
+  body: multipartForm
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+body:multipart-form {
+  file: @file({{document_file_path}})
+}
+
+script:post-response {
+  if (res.getStatus() === 201) bru.setVar("shared_file_id", res.getBody().data.file_id);
+}
+
+tests {
+  test("Upload and attach a shared document", function () {
+    expect(res.getStatus()).to.equal(201);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.file_id).to.be.a("string");
+    expect(data.plan_id).to.be.a("number");
+  });
+}
+
+docs {
+  COACH. Replaces the document immediately for all active subscribers. Use a test plan.
+  One multipart file, up to 20 MiB. Never upload an individual program here.
+  404 foreign plan, 413 size exceeded, 415 unsupported file, 503 Storage unavailable.
+}

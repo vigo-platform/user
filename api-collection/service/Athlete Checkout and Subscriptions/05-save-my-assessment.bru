@@ -1,0 +1,56 @@
+meta {
+  name: Save my assessment
+  type: http
+  seq: 5
+}
+
+put {
+  url: {{base_url}}/api/v1/users/me/subscriptions/{{assessment_subscription_id}}/assessment
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+body:json {
+  {
+    "formVersion": {{assessment_version}},
+    "expectedRevision": {{assessment_revision}},
+    "action": "SAVE_DRAFT",
+    "shareWithCoach": false,
+    "answers": {}
+  }
+}
+
+script:pre-request {
+  const target = String(bru.interpolate("{{assessment_subscription_id}}"));
+  if (!target || target !== bru.getVar("assessment_target")) throw new Error("Run 04 for this subscription first.");
+  const raw = req.getBody();
+  const input = typeof raw === "string" ? JSON.parse(bru.interpolate(raw)) : raw;
+  if (Number(bru.getVar("assessment_revision")) > 0 && !Object.keys(input.answers || {}).length) {
+    throw new Error("Supply the complete answers before replacing an existing assessment.");
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 200) bru.setVar("assessment_revision", String(res.getBody().data.revision));
+}
+
+tests {
+  test("Save my assessment", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.revision).to.be.above(0);
+    expect(data.status).to.be.oneOf(["DRAFT","SUBMITTED"]);
+  });
+}
+
+docs {
+  ATHLETE. 04 first. This sample creates a private draft on a fresh test term.
+  PUT replaces every answer. To update an existing draft set a complete answers object.
+  For submission use action SUBMIT and shareWithCoach true only after explicit consent.
+  409 ASSESSMENT_REVISION_CONFLICT or FORM_VERSION_CONFLICT. Refresh 04 before retrying.
+}

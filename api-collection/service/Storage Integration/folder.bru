@@ -3,24 +3,38 @@ meta {
   seq: 9
 }
 
-vars {
+vars:pre-request {
   coach_id: 10
-  plan_id: 42
-  subscription_id: 301
+  roster_athlete_id: {{process.env.USER_ROSTER_ATHLETE_ID}}
+  assignment_key: {{process.env.USER_ASSIGNMENT_KEY}}
+  cancel_subscription_id: {{process.env.USER_CANCEL_SUBSCRIPTION_ID}}
+  program_service: WORKOUT
+  plan_id: {{process.env.USER_SHARED_PLAN_ID}}
+  subscription_id: {{process.env.USER_PROGRAM_SUBSCRIPTION_ID}}
+  shared_file_id: {{process.env.USER_SHARED_FILE_ID}}
+  discard_file_id: {{process.env.USER_DISCARD_FILE_ID}}
+  detach_file_id: {{process.env.USER_DETACH_FILE_ID}}
   file_id: 7d1c0b1e-0000-4000-8000-000000000001
   certificate_file_id: 7d1c0b1e-0000-4000-8000-000000000002
-  profile_image_path: ../fixtures/profile.png
-  program_file_path: ../fixtures/profile.png
+  profile_image_path: fixtures/profile.png
+  program_file_path: fixtures/program.txt
+  document_file_path: fixtures/plan-guide.txt
 }
 
 docs {
-  Storage is an internal gRPC service. Nothing here calls Storage directly:
-  every request goes to User, and User authorizes the caller before asking
-  Storage for bytes or a short-lived URL.
+  Use a test environment and set USER_BEARER_TOKEN in the collection .env.
+  Uploading a shared plan document (53) immediately replaces it for every active subscriber.
+  Request 44 is an alternative when an INTERNAL_DOCUMENT already exists in Storage.
+  Use the same plan_id throughout. The local override on 44 takes precedence.
 
-  Replace coach_id, plan_id, subscription_id, file_id and certificate_file_id
-  with real values from your own environment. The upload requests set `file_id`
-  automatically from their response, so later requests reuse it.
-
-  Every protected request needs a Bearer token in USER_BEARER_TOKEN.
+  For manual enrollment use 55 with USER_ROSTER_ATHLETE_ID, USER_SHARED_PLAN_ID
+  and a fresh UUID in USER_ASSIGNMENT_KEY. Use 56 to review this athlete's terms. Use 60 to read the latest published program.
+  Set USER_PROGRAM_SUBSCRIPTION_ID explicitly and run 57 or the matching page in 46.
+  Wait for can_send_program, then run 47 separately for every required service.
+  Set program_service and program_file_path above for each upload. Use 50 to list,
+  51 to preview, 48 to publish the complete set and 49 as the athlete to download
+  one service. Repeat 57 and 47 for replacement. Use 53 for the shared guide.
+  To resume a draft, copy the service and file_id pairs from 50 into program_files
+  as a JSON array in runtime variables after selecting a subscription in 57.
+  52, 54 and 59 require explicit, separate target IDs. Never commit tokens.
 }

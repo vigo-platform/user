@@ -324,6 +324,16 @@ class CoachPlanServiceTest {
     }
 
     @Test
+    void privateTemplateIsVisibleToItsCoachOnly() {
+        var privatePlan = service.create(coachA, plan("Private training",120000,"WORKOUT").put("privateOnly",true));
+        assertThat(privatePlan.privateOnly()).isTrue();
+        assertThat(service.own(coachA)).extracting(ManagedCoachPlan::planId).contains(privatePlan.planId());
+        assertThat(service.marketplace(0,20,coachA).content()).isEmpty();
+        assertThatThrownBy(() -> service.detail(privatePlan.planId())).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> service.requirePurchasable(privatePlan.planId())).isInstanceOf(ApiException.class);
+    }
+
+    @Test
     void combinedAndSingleCategoriesAreJustDifferentIncludes() {
         var combined = inTx(() -> service.create(coachA, plan("Combined", 300000,
                 "WORKOUT", "NUTRITION")));

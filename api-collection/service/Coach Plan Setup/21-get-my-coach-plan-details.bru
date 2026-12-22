@@ -24,7 +24,7 @@ tests {
     const { success, data } = res.getBody();
     expect(success).to.equal(true);
     expect(data).to.include.all.keys("id", "coach_id", "description", "first_delivery_days", "status",
-      "is_active", "is_archived", "created_at", "updated_at", "includes", "features", "general_fields");
+      "is_active", "is_archived", "created_at", "updated_at", "shared_file_id", "structure_locked", "private_only", "includes", "features", "general_fields");
     expect(data.is_active).to.be.a("boolean");
     expect(data.is_archived).to.be.a("boolean");
     expect(data.created_at).to.be.a("string");
@@ -36,5 +36,6 @@ tests {
 
 docs {
   Set USER_BEARER_TOKEN to a COACH access token. Replace the sample plan_id in Vars with an id from List my coach plans.
+  shared_file_id is null or the UUID of the current shared document.
   Inactive and archived plans are readable by their owner. A missing plan or a plan owned by another coach returns HTTP 404 with code NOT_FOUND.
 }

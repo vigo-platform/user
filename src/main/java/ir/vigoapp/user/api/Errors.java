@@ -3,6 +3,7 @@ import ir.vigoapp.user.api.plan.CoachPlanManagementController;
 import ir.vigoapp.user.dto.Envelope;
 import ir.vigoapp.user.dto.FieldIssue;
 import ir.vigoapp.user.logging.SafeFailureDiagnostics;
+import ir.vigoapp.user.service.storage.StorageClient.StorageUnavailableException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.http.*;
@@ -22,6 +23,19 @@ import java.util.*;
 @RestControllerAdvice
 public class Errors {
  private static final Logger log=LoggerFactory.getLogger(Errors.class);
+ @ExceptionHandler(StorageUnavailableException.class)
+ ResponseEntity<Envelope<Void>> storageError(StorageUnavailableException failure) {
+  String persian = switch (failure.status()) {
+   case 400 -> "فایل یا شناسهٔ آن نامعتبر است";
+   case 404 -> "فایل یافت نشد";
+   case 409 -> "فایل برای این عملیات قابل استفاده نیست";
+   case 413 -> "حجم فایل بیش از حد مجاز است";
+   case 415 -> "نوع فایل پشتیبانی نمی‌شود";
+   default -> "سرویس ذخیره‌سازی موقتاً در دسترس نیست";
+  };
+  return ResponseEntity.status(failure.status()).cacheControl(CacheControl.noStore())
+    .body(Envelope.error(failure.code(),failure.getMessage(),persian,null));
+ }
  @ExceptionHandler(ApiException.class) ResponseEntity<?> api(ApiException e,HttpServletRequest request) {
   if(e.status==403||e.status==409||e.status==429||"SELF_ACTION_NOT_ALLOWED".equals(e.code)){
    var event=log.atWarn().addKeyValue("event","user_request_rejected").addKeyValue("result","REJECTED")

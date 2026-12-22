@@ -12,6 +12,21 @@ public interface UserRepository extends JpaRepository<UserAccount,Long>, JpaSpec
  @Lock(LockModeType.PESSIMISTIC_WRITE)
  Optional<UserAccount> findForUpdateByEmail(String email);
 
+ // Ordinary OTP signup has no selected invitation. Only an unambiguous active
+ // roster with an assigned term is eligible. Never link an email-only invite.
+ @Modifying(flushAutomatically=true)
+ @Query(value="""
+    update coach_athletes ca set user_id=:userId, link_method='EXISTING_ACCOUNT',
+        linked_at=now(), updated_at=now(), version=version+1
+    where ca.email=:email and ca.user_id is null and ca.archived_at is null
+      and ca.id = (select min(x.id) from coach_athletes x
+                   where x.email=:email and x.user_id is null and x.archived_at is null
+                   having count(*)=1)
+      and exists (select 1 from plan_subscriptions s where s.roster_athlete_id=ca.id
+                  and s.coach_id=ca.coach_id and s.status <> 'CANCELLED')
+    """, nativeQuery=true)
+ int linkAssignedAthlete(String email, long userId);
+
  Optional<UserAccount> findByEmail(String email);
  Optional<UserAccount> findByPhone(String phone);
  boolean existsByEmail(String email);

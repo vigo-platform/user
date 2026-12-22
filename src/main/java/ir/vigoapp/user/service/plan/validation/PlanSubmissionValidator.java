@@ -27,7 +27,7 @@ import static ir.vigoapp.user.dto.plan.PlanValidationIssue.*;
 public class PlanSubmissionValidator {
     private static final Set<String> SCALAR_PROPERTIES = Set.of("title", "summary", "description", "price",
             "durationDays", "firstDeliveryDays");
-    private static final Set<String> CREATE_SELECTIONS = Set.of("includes", "featureIds", "fieldValues");
+    private static final Set<String> CREATE_SELECTIONS = Set.of("includes", "featureIds", "fieldValues", "privateOnly");
     private static final Set<String> PATCH_SELECTIONS = Set.of("includes", "features", "fields");
     private static final Set<String> READ_ONLY = Set.of("id", "planId", "coachId", "currency", "status", "isActive",
             "isArchived", "displayOrder", "isRecommended", "createdAt", "updatedAt", "version");
@@ -61,6 +61,10 @@ public class PlanSubmissionValidator {
             if (!SCALAR_PROPERTIES.contains(name) && !selections.contains(name) && !editableComparisonPrice) {
                 issues.add(at(name, partial && READ_ONLY.contains(name) ? "READ_ONLY_FIELD" : "UNKNOWN_FIELD"));
             }
+        }
+        if (!partial && body.has("privateOnly")) {
+            if (body.path("privateOnly").isBoolean()) plan.setPrivateOnly(body.path("privateOnly").booleanValue());
+            else issues.add(at("privateOnly", "INVALID_VALUE_TYPE"));
         }
         var values = new PlanValues(issues);
         String title = !partial || body.has("title")

@@ -21,8 +21,8 @@ body:json {
 }
 
 vars:pre-request {
-  purchase_plan_id: 1
-  purchase_key: 0867ce8c-e622-4ac5-8496-73bc1a6c5bdb
+  purchase_plan_id: {{process.env.USER_PURCHASE_PLAN_ID}}
+  purchase_key: {{process.env.USER_PURCHASE_KEY}}
 }
 
 tests {
@@ -39,4 +39,6 @@ tests {
 docs {
   Set USER_PURCHASE_PLAN_ID and USER_PURCHASE_KEY in the local environment.
   Reuse the UUID when retrying the same purchase.
+  APP_ASSESSMENT_ENABLED=true is required for a new checkout; 409 ASSESSMENT_DISABLED otherwise.
+  409 ASSESSMENT_SCOPE_UNAVAILABLE when a valid scope cannot be captured.
 }

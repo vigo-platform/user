@@ -1,0 +1,28 @@
+meta {
+  name: Get submitted assessment
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{assessment_subscription_id}}/assessment
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Get submitted assessment", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.status).to.equal("SUBMITTED");
+  });
+}
+
+docs {
+  COACH. Missing, private or inaccessible submissions return 404. Same subscription as 04. No draft may be read here.
+}

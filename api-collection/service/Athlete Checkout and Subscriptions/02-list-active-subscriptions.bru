@@ -21,6 +21,15 @@ tests {
     expect(success).to.equal(true);
     expect(data.content).to.be.an("array");
     for (const subscription of data.content) {
+      expect(subscription.deliveryStatus).to.be.oneOf(["DELIVERED", "WAITING_FOR_PROGRAM"]);
+      expect(subscription.workflowStatus).to.be.a("string");
+      expect(subscription.source).to.be.oneOf(["SITE_PURCHASE", "COACH_ASSIGNED", "LEGACY"]);
+      expect(subscription.requiredServices).to.be.an("array");
+      expect(subscription.publishedServices).to.be.an("array");
+      expect(subscription).not.to.have.property("draftServices");
+      expect(subscription.programRevision).to.be.a("number");
+      expect(subscription.assessmentStatus).to.be.a("string");
+      expect(subscription.sharedFileAvailable).to.be.a("boolean");
       expect(subscription.status).to.equal("ACTIVE");
       expect(Date.parse(subscription.endsAt)).to.be.greaterThan(Date.parse(subscription.startsAt));
     }
@@ -28,6 +37,8 @@ tests {
 }
 
 docs {
+  Use workflowStatus for the current step. For each publishedServices entry use its code in request 49.
+  Use 45 for an available shared document and 49 for an active, delivered personal program.
   Lists started subscriptions whose access has yet to expire.
   A coach archiving a plan leaves active subscriptions visible here.
 }

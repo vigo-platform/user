@@ -85,6 +85,7 @@ import java.util.function.Function;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -208,6 +209,49 @@ class SubscriptionProgramIT {
     }
 
     @Test
+    void paidTermRequiresItsOwnSubmittedFormAndProtectsDraftsAndHistory() throws Exception {
+        var term = purchase(db, UUID.randomUUID());
+        long id = term.subscription();
+        String coach = token(term.coach(), "COACH");
+        String path = COACH_SUBSCRIPTIONS + "/" + id + "/program-files";
+        db.update("update plan_subscriptions set order_id = 910001 where id = ?", id);
+        long purchaseId = db.queryForObject("""
+                insert into plan_purchases (coach_id, athlete_id, plan_id, purchase_key, quote_title, quote_amount,
+                    quote_currency, quote_duration_days, order_id, subscription_id)
+                values (?,?,?,?,'Workout',10000,'IRR',30,910001,?) returning id
+                """, Long.class, term.coach(), term.athlete(), term.plan(), UUID.randomUUID(), id);
+        db.update("insert into plan_purchase_assessment_scopes (purchase_id, form_version, services, features) values (?,1,jsonb_build_array('WORKOUT'),'[]')", purchaseId);
+        assertUploadError(uploadText(id, coach, "blocked.txt"), 409, "ASSESSMENT_REQUIRED");
+        assign(term.coach(), id, STORAGE.fileOwnedBy(term.coach()), 0)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ASSESSMENT_REQUIRED"));
+        db.update("insert into subscription_assessments (subscription_id,revision,answers) values (?,1,'{}')", id);
+        assertUploadError(uploadText(id, coach, "draft-blocked.txt"), 409, "ASSESSMENT_REQUIRED");
+        assertThat(db.queryForObject("select count(*) from subscription_program_uploads where subscription_id = ?",
+                Long.class, id)).isZero();
+        db.update("update subscription_assessments set submitted_at=now() where subscription_id=?", id);
+        UUID discarded = uploadedId(uploadText(id, coach, "discarded.txt"));
+        mvc.perform(get(path).with(actor(term.coach(),"COACH"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].original_filename").value("discarded.txt"))
+                .andExpect(jsonPath("$.data.content[0].file_status").value("DRAFT"));
+        mvc.perform(get(path + "/" + discarded + "/download-url").with(actor(term.coach(),"COACH")))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"));
+        download(term.athlete(), id).andExpect(status().isNotFound());
+        mvc.perform(delete(path + "/" + discarded).with(actor(term.coach(),"COACH"))).andExpect(status().isOk());
+        assertThat(STORAGE.files).doesNotContainKey(discarded.toString());
+        UUID first = uploadedId(uploadText(id, coach, "first.txt"));
+        UUID next = uploadedId(uploadText(id, coach, "next.txt"));
+        assign(term.coach(), id, first, 0).andExpect(status().isOk());
+        assign(term.coach(), id, next, 1).andExpect(status().isOk());
+        mvc.perform(delete(path + "/" + first).with(actor(term.coach(),"COACH")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PROGRAM_FILE_ALREADY_ASSIGNED"));
+        mvc.perform(get(path).with(actor(term.coach(),"COACH"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(2))
+                .andExpect(jsonPath("$.data.content[0].file_status").value("CURRENT"))
+                .andExpect(jsonPath("$.data.content[1].file_status").value("SUPERSEDED"));
+        download(term.athlete(), id).andExpect(status().isOk()).andExpect(jsonPath("$.data.program_revision").value(2));
+    }
+
+    @Test
     void coachUploadsDistinctPrivateFilesThenAssignsAndAthleteGetsTemporaryLink() throws Exception {
         var purchase = purchase(db, null);
         long otherAthlete = account(db, "ATHLETE", "Other Athlete");
@@ -222,7 +266,7 @@ class SubscriptionProgramIT {
         String fileId = JsonPath.read(uploaded.body(), "$.data.file_id");
         String secondFileId = JsonPath.read(secondUpload.body(), "$.data.file_id");
         assertThat(fileId).isNotEqualTo(secondFileId);
-        assertThat(JsonPath.<Map<String, Object>>read(uploaded.body(), "$.data")).containsOnlyKeys("file_id");
+        assertThat(JsonPath.<Map<String, Object>>read(uploaded.body(), "$.data")).containsOnlyKeys("file_id", "service");
         for (String id : List.of(fileId, secondFileId)) {
             var received = STORAGE.uploads.get(id);
             assertThat(received.metadata().getOwnerUserId()).isEqualTo(purchase.coach());
@@ -292,8 +336,8 @@ class SubscriptionProgramIT {
                 "PROGRAM_FILE_TOO_LARGE");
         assertThat(STORAGE.uploadCalls.get()).isEqualTo(callsBefore);
 
-        assertUploadError(uploadText(id, coach, "invalid.exe"), 503, "STORAGE_UNAVAILABLE");
-        assertUploadError(uploadText(id, coach, "too-large.txt"), 503, "STORAGE_UNAVAILABLE");
+        assertUploadError(uploadText(id, coach, "invalid.exe"), 415, "UNSUPPORTED_MEDIA_TYPE");
+        assertUploadError(uploadText(id, coach, "too-large.txt"), 413, "PROGRAM_FILE_TOO_LARGE");
         assertThat(db.queryForList("select state from subscription_program_uploads where subscription_id = ?", String.class, id))
                 .containsExactly("OPEN", "OPEN");
         assign(purchase.coach(), id, STORAGE.legacyFile(purchase.coach(), "different bytes"), 0).andExpect(status().isOk());
@@ -428,6 +472,8 @@ class SubscriptionProgramIT {
         long otherAthlete = account(db, "ATHLETE", "Other athlete");
         long otherSubscription = subscription(db, purchase.plan(), purchase.coach(), otherAthlete, "ACTIVE");
         UUID existingShared = STORAGE.fileOwnedBy(purchase.coach());
+        STORAGE.files.computeIfPresent(existingShared.toString(), (key, value) ->
+                value.toBuilder().setPurpose(FilePurpose.INTERNAL_DOCUMENT).build());
         legacyAttach(purchase.plan(), existingShared);
         legacyAttach(purchase.plan(), null);
         assertUploadError(uploadText(purchase.subscription(), token(purchase.coach(), "COACH"), "oversized-response.txt"),
@@ -455,7 +501,10 @@ class SubscriptionProgramIT {
         String distinct = "x".repeat(received.bytes().length);
         UUID unrelated = STORAGE.legacyFile(purchase.coach(), distinct);
         assign(purchase.coach(), otherSubscription, unrelated, 0).andExpect(status().isOk());
-        attach(purchase, STORAGE.legacyFile(purchase.coach(), distinct)).andExpect(status().isOk());
+        UUID document = STORAGE.legacyFile(purchase.coach(), distinct);
+        STORAGE.files.computeIfPresent(document.toString(), (key, value) ->
+                value.toBuilder().setPurpose(FilePurpose.INTERNAL_DOCUMENT).build());
+        attach(purchase, document).andExpect(status().isOk());
 
         // Simulate an operator identifying the committed file and quarantining it under the coach lock.
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
@@ -520,7 +569,7 @@ class SubscriptionProgramIT {
     }
 
     @Test
-    void migratedCheckoutActivatesItsOriginalSubscriptionAndAllowsUpload() throws Exception {
+    void migratedCheckoutActivatesButCannotReceiveANewProgramWithoutAnAssessmentScope() throws Exception {
         long checkoutSubscription = v18Checkout.subscription();
         var checkout = db.queryForMap("""
                 select purchase_key, subscription_id, order_id, quote_title from plan_purchases where id = ?
@@ -537,8 +586,10 @@ class SubscriptionProgramIT {
         purchases.activate(checkoutSubscription, CHECKOUT_ORDER, settledAt.plusSeconds(1));
         assertThat(db.queryForObject("select status from plan_subscriptions where id = ?", String.class,
                 checkoutSubscription)).isEqualTo("ACTIVE");
-        UUID file = uploadedId(uploadText(checkoutSubscription, coach, "checkout-program.txt"));
-        assign(v18Checkout.coach(), checkoutSubscription, file, 0).andExpect(status().isOk());
+        assertUploadError(uploadText(checkoutSubscription, coach, "checkout-program.txt"),
+                409, "ASSESSMENT_SCOPE_UNAVAILABLE");
+        assign(v18Checkout.coach(), checkoutSubscription, STORAGE.fileOwnedBy(v18Checkout.coach()), 0)
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ASSESSMENT_SCOPE_UNAVAILABLE"));
     }
 
     @Test
@@ -1288,11 +1339,11 @@ class SubscriptionProgramIT {
                     String filename = metadata.getOriginalFilename();
                     String suffix = metadata.getPurpose() == FilePurpose.PROFILE_IMAGE ? ".png" : ".txt";
                     if (!filename.endsWith(suffix)) {
-                        response.onError(Status.INVALID_ARGUMENT.asRuntimeException());
+                        response.onError(Status.INVALID_ARGUMENT.withDescription("Unsupported file type").asRuntimeException());
                         return;
                     }
                     if ("too-large.txt".equals(filename)) {
-                        response.onError(Status.RESOURCE_EXHAUSTED.asRuntimeException());
+                        response.onError(Status.RESOURCE_EXHAUSTED.withDescription("File exceeds the size limit").asRuntimeException());
                         return;
                     }
                     if ("unavailable.txt".equals(filename)) {
@@ -1306,6 +1357,7 @@ class SubscriptionProgramIT {
                     var file = FileMetadata.newBuilder().setFileId(id)
                             .setOwnerUserId("unexpected-owner.txt".equals(filename) ? 1 : metadata.getOwnerUserId())
                             .setVisibility(metadata.getVisibility()).setPurpose(metadata.getPurpose())
+                            .setOriginalFilename(filename).setContentType(metadata.getContentType())
                             .setStatus(FileStatus.FILE_STATUS_ACTIVE).setCreatedAt(Instant.now().toString())
                             .setSizeBytes(bytes.length).setChecksumSha256(sha256(bytes)).build();
                     if (!"terminal-error.txt".equals(filename)) {
@@ -1362,6 +1414,19 @@ class SubscriptionProgramIT {
         }
 
         @Override
+        public void deleteFile(DeleteFileRequest request, StreamObserver<DeleteFileResponse> response) {
+            var file = files.get(request.getFileId());
+            if (file == null || file.getOwnerUserId() != request.getOwnerUserId()) {
+                response.onError(Status.NOT_FOUND.asRuntimeException());
+                return;
+            }
+            files.remove(request.getFileId());
+            response.onNext(DeleteFileResponse.newBuilder().setFileId(request.getFileId())
+                    .setStatus(FileStatus.FILE_STATUS_DELETED).build());
+            response.onCompleted();
+        }
+
+        @Override
         public void getFileMetadata(GetFileMetadataRequest request, StreamObserver<FileMetadataResponse> response) {
             var metadata = files.get(request.getFileId());
             if (metadata == null) {
@@ -1388,7 +1453,7 @@ class SubscriptionProgramIT {
             requests.put(request.getFileId(), request);
             String expiresAt = expirations.getOrDefault(request.getFileId(),
                     link -> Instant.now().plusSeconds(link.getTtlSeconds()).toString()).apply(request);
-            response.onNext(PrivateDownloadUrlResponse.newBuilder().setUrl(url(request.getFileId()))
+            response.onNext(PrivateDownloadUrlResponse.newBuilder().setFileId(request.getFileId()).setUrl(url(request.getFileId()))
                     .setExpiresAt(expiresAt).build());
             response.onCompleted();
         }

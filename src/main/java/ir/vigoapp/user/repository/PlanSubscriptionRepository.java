@@ -18,23 +18,37 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
  boolean hasActiveSubscription(@Param("planId") Long planId,@Param("athleteId") Long athleteId,
    @Param("active") SubscriptionStatus active,@Param("now") Instant now);
 
- /**
-  * True when this athlete holds a live subscription with a different coach.
-  *
-  * <p>This is the single-active-coach policy: a plan subscription is the
-  * coach-athlete relationship, so one live relationship with coach A forbids
-  * starting a relationship with coach B. Several plans from the same coach are
-  * allowed.
-  */
  @Query("""
-  select count(s) > 0 from PlanSubscription s
-  where s.athleteId=:athleteId and s.coachId<>:coachId
-    and s.status=:active and s.startsAt <= :now and s.endsAt > :now
+  select max(s.endsAt) from PlanSubscription s
+  where s.planId = :planId and s.athleteId = :athleteId and s.status = ACTIVE
+    and s.startsAt <= :now and s.endsAt > :now
   """)
- boolean hasActiveSubscriptionWithAnotherCoach(@Param("athleteId") Long athleteId,
-   @Param("coachId") Long coachId,@Param("active") SubscriptionStatus active,@Param("now") Instant now);
+ Optional<Instant> findLivePlanEnd(long planId, long athleteId, Instant now);
+
+ @Query("""
+  select count(s)>0 from PlanSubscription s join ProgramStatus st on st.subscriptionId = s.id
+  where s.planId=:planId and s.status=ACTIVE and s.endsAt>:now and st.revision is not null
+    and (st.source <> 'LEGACY' or st.requiredServices is not null)
+  """)
+ boolean needsSharedDocument(long planId, Instant now);
+
+ Optional<PlanSubscription> findByCoachIdAndAssignmentKey(long coachId, java.util.UUID key);
+
+ @Query("""
+  select count(s) > 0 from PlanSubscription s where s.planId=:planId and s.status=ACTIVE
+    and (s.rosterAthleteId=:rosterId or s.athleteId=:accountId)
+    and s.startsAt < :end and s.endsAt > :start
+  """)
+ boolean overlaps(long planId, long rosterId, Long accountId, Instant start, Instant end);
+
+ String PROGRESS = """
+    program.assessmentStatus as assessmentStatus, program.source as source,
+    program.requiredServices as requiredServices, program.publishedServices as publishedServices,
+    (plan.fileId is not null) as sharedFileAvailable
+  """;
  String ATHLETE_FILTER = """
   from PlanSubscription s join CoachPlan plan on plan.id = s.planId
+  join ProgramStatus program on program.subscriptionId = s.id
   where s.athleteId = :athleteId and (
     (:active = true and s.status = ACTIVE and s.startsAt <= :now and s.endsAt > :now)
     or (:active = false
@@ -47,12 +61,25 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
     coalesce(s.quoteTitle, plan.title) as planTitle, s.orderId as orderId,
     s.status as status, s.startsAt as startsAt, s.endsAt as endsAt, s.createdAt as createdAt,
     plan.archived as planArchived, s.quoteAmount as amount, s.quoteCurrency as currency,
-    s.quoteDurationDays as durationDays
-  """ + ATHLETE_FILTER + "order by s.createdAt desc, s.id desc",
+    s.quoteDurationDays as durationDays, program.revision as programRevision,
+    program.assignedAt as programAssignedAt,
+  """ + PROGRESS + ATHLETE_FILTER + "order by s.createdAt desc, s.id desc",
   countQuery = "select count(s) " + ATHLETE_FILTER)
  Page<AthleteSubscription> findAthleteSubscriptions(long athleteId, boolean active, Instant now, Pageable pageable);
 
- interface AthleteSubscription {
+ interface Delivery {
+  Integer getProgramRevision();
+  Instant getProgramAssignedAt();
+  String getAssessmentStatus();
+  String getSource();
+  String getRequiredServices();
+  String getPublishedServices();
+  boolean getSharedFileAvailable();
+  SubscriptionStatus getStatus();
+  Instant getStartsAt();
+  Instant getEndsAt();
+ }
+ interface AthleteSubscription extends Delivery {
   long getSubscriptionId();
   long getPlanId();
   long getCoachId();
@@ -71,6 +98,12 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
  @Lock(LockModeType.PESSIMISTIC_WRITE)
  Optional<PlanSubscription> findByIdAndCoachId(long id, long coachId);
 
+ @Query("select p.requiredServices from ProgramStatus p where p.subscriptionId = :subscriptionId")
+ Optional<String> findRequiredServices(long subscriptionId);
+
+ @Query("select p.assessmentStatus from ProgramStatus p where p.subscriptionId = :subscriptionId")
+ Optional<String> findAssessmentStatus(long subscriptionId);
+
  Optional<ProgramAccess> findProgramAccessByIdAndCoachId(long id, long coachId);
 
  Optional<ProgramAccess> findProgramAccessByIdAndAthleteId(long id, long athleteId);
@@ -85,32 +118,66 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
   Instant getEndsAt();
  }
 
- @Query(value = """
-  select s.id as subscriptionId, s.athleteId as athleteId, athlete.displayName as athleteDisplayName,
-    s.planId as planId, coalesce(s.quoteTitle, plan.title) as planTitle, s.status as status, s.startsAt as startsAt,
-    s.endsAt as endsAt, program.revision as programRevision, program.assignedAt as programAssignedAt
+ String COACH_FILTER = """
   from PlanSubscription s
-  join UserAccount athlete on athlete.id = s.athleteId
+  left join UserAccount athlete on athlete.id = s.athleteId
   join CoachPlan plan on plan.id = s.planId
-  left join PlanFileAssignment program on program.subscriptionId = s.id and program.revision = (
-    select max(version.revision) from PlanFileAssignment version where version.subscriptionId = s.id
-  )
-  where s.coachId = :coachId
-  order by s.createdAt desc, s.id desc
-  """, countQuery = "select count(s) from PlanSubscription s where s.coachId = :coachId")
- Page<CoachSubscription> findCoachSubscriptions(@Param("coachId") long coachId, Pageable pageable);
+  join ProgramStatus program on program.subscriptionId = s.id
+  left join CoachAthlete roster on roster.coachId = s.coachId and
+     (roster.id = s.rosterAthleteId or (s.rosterAthleteId is null and roster.userId = s.athleteId))
+  """;
+ String FILTER = """
+  where s.coachId = :coachId and (:rosterAthleteId is null or roster.id = :rosterAthleteId)
+    and (:delivered is null or (:delivered = true and program.revision is not null)
+         or (:delivered = false and program.revision is null))
+  """;
 
- interface CoachSubscription {
+ String COACH_SELECT = """
+  select s.id as subscriptionId, s.athleteId as athleteId,
+    coalesce(athlete.displayName, trim(concat(roster.firstName,' ',roster.lastName))) as athleteDisplayName,
+    s.planId as planId, coalesce(s.quoteTitle, plan.title) as planTitle, s.status as status, s.startsAt as startsAt,
+    s.endsAt as endsAt, program.revision as programRevision, program.assignedAt as programAssignedAt,
+    roster.id as rosterAthleteId, program.draftServices as draftServices, s.coachNote as coachNote,
+    s.quoteAmount as amount, s.quoteDurationDays as durationDays, s.quoteCurrency as currency,
+  """ + PROGRESS + COACH_FILTER;
+
+ // List with a hard limit avoids Page's extra count. The dashboard counts the same actionable set.
+ @Query(COACH_SELECT + """
+  where s.coachId=:coachId and s.status=ACTIVE and s.startsAt<=:now and s.endsAt>:now
+    and program.revision is null and program.assessmentStatus in ('SUBMITTED','NOT_REQUIRED')
+  order by s.createdAt desc, s.id desc limit 5
+  """)
+ java.util.List<CoachSubscription> recentPendingPrograms(long coachId, Instant now);
+
+ @Query(COACH_SELECT + " where s.coachId=:coachId and s.id=:id")
+ Optional<CoachSubscription> findCoachDetail(long coachId, long id);
+
+ // Latest publication (not creation date); includes completed, cancelled and expired history.
+ @Query(COACH_SELECT + """
+  where s.coachId=:coachId and roster.id=:rosterAthleteId
+    and program.revision is not null
+  order by program.assignedAt desc, s.id desc limit 1
+  """)
+ Optional<CoachSubscription> findLatestPublishedForRoster(long coachId, long rosterAthleteId);
+
+ @Query(value = COACH_SELECT + FILTER + " order by s.createdAt desc, s.id desc",
+  countQuery = "select count(s) " + COACH_FILTER + FILTER)
+ Page<CoachSubscription> findCoachSubscriptions(long coachId, Long rosterAthleteId, Boolean delivered, Pageable pageable);
+
+ interface CoachSubscription extends Delivery {
+  Long getRosterAthleteId();
   long getSubscriptionId();
-  long getAthleteId();
+  Long getAthleteId();
+  String getDraftServices();
+  String getCoachNote();
+  Long getAmount();
+  Integer getDurationDays();
+  String getCurrency();
   String getAthleteDisplayName();
   long getPlanId();
   String getPlanTitle();
   SubscriptionStatus getStatus();
   Instant getStartsAt();
   Instant getEndsAt();
-  Integer getProgramRevision();
-  Instant getProgramAssignedAt();
  }
-
 }

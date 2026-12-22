@@ -120,7 +120,8 @@ public class CredentialService {
     c.setResultImageUrls("[]");c.setStatus(CoachStatus.APPROVED);coaches.saveAndFlush(c);
    }
   });
-  // Ordinary email signup has no selected athlete invitation. Never auto-link a coach.
+  // A verified signup can claim one unambiguous roster with a manual assignment.
+  if (!athleteOnly && email != null && u.getRole() == Role.ATHLETE) users.linkAssignedAthlete(email,u.getId());
   // Invitation-based signup performs cleanup after the selected invitation is accepted.
   if(!athleteOnly && email!=null){
    if(operation!=null)operation.put("phase","REVOKE_PENDING_INVITATIONS");

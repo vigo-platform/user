@@ -14,11 +14,25 @@ auth:bearer {
   token: {{process.env.USER_BEARER_TOKEN}}
 }
 
+params:query {
+  page: 0
+  size: 20
+  ~rosterAthleteId: 55
+  ~delivered: false
+}
+
 script:post-response {
+  bru.setVar("program_revision", "");
+  bru.setVar("program_target", "");
+  bru.setVar("program_required", "[]");
+  bru.setVar("program_files", "[]");
   if (res.getStatus() === 200) {
-    const content = res.getBody().data.content;
-    if (content && content.length > 0) {
-      bru.setVar("subscription_id", content[0].subscription_id);
+    const id = String(bru.interpolate("{{subscription_id}}"));
+    const row = res.getBody().data.content.find(item => String(item.subscription_id) === id);
+    if (row && String(row.subscription_id) === id && row.can_send_program) {
+      bru.setVar("program_target", id);
+      bru.setVar("program_revision", String(row.program_revision));
+      bru.setVar("program_required", JSON.stringify(row.required_services));
     }
   }
 }
@@ -30,47 +44,17 @@ tests {
   test("Page carries delivery state", function () {
     const body = res.getBody();
     expect(body.success).to.equal(true);
-    expect(body.data).to.have.property("content");
+    for (const row of body.data.content) {
+      expect(row.assessment_status).to.be.oneOf(["REQUIRED", "SUBMITTED", "NOT_REQUIRED", "SCOPE_UNAVAILABLE"]);
+      expect(row.can_send_program).to.be.a("boolean");
+      expect(row.program_revision).to.be.a("number");
+    }
   });
 }
 
 docs {
-  COACH only. Lists the coach's subscriptions so the coach can see which athlete
-  is waiting for a program. `delivery_status` is WAITING_FOR_PROGRAM or DELIVERED.
-
-  The first subscription id is stored in `subscription_id` for the next requests.
-
-  Saved success example (HTTP 200):
-  ```json
-  {
-    "success": true,
-    "code": "SUCCESS",
-    "message": "Operation successful",
-    "messageFa": "عملیات موفق بود",
-    "data": {
-      "page": 0,
-      "size": 20,
-      "totalElements": 1,
-      "totalPages": 1,
-      "content": [
-        {
-          "subscription_id": 301,
-          "athlete_id": 12,
-          "athlete_display_name": "Synthetic Athlete",
-          "plan_id": 42,
-          "plan_title": "Strength Foundation",
-          "subscription_status": "ACTIVE",
-          "starts_at": "2026-12-01T00:00:00Z",
-          "ends_at": "2027-01-01T00:00:00Z",
-          "delivery_status": "WAITING_FOR_PROGRAM",
-          "program_revision": 0,
-          "program_assigned_at": null
-        }
-      ]
-    },
-    "timestamp": "2026-12-12T10:00:00Z"
-  }
-  ```
-
-  Errors: 401 missing token, 403 not a COACH.
+  COACH. Select by USER_PROGRAM_SUBSCRIPTION_ID. rosterAthleteId identifies a coach roster row.
+  workflow_status shows the current step. account_linked may be false. Use required_services
+  to render upload inputs. can_send_program allows drafts and can_publish indicates readiness.
+  Use 57 for the same selection when the page containing this subscription is unknown.
 }

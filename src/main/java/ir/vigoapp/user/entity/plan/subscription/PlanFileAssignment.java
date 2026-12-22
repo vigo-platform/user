@@ -22,6 +22,9 @@ public class PlanFileAssignment {
     @Column(name = "subscription_id")
     private Long subscriptionId;
 
+    @Column(name = "service_code", length = 64)
+    private String serviceCode;
+
     private Integer revision;
 
     @Column(name = "assigned_at")

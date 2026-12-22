@@ -1,0 +1,29 @@
+meta {
+  name: 52 Discard an unpublished program file
+  type: http
+  seq: 13
+}
+
+delete {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/program-files/{{discard_file_id}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Discard an unpublished program file", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data).to.equal(null);
+  });
+}
+
+docs {
+  COACH. Set USER_DISCARD_FILE_ID explicitly to a DRAFT. Sent files return 409.
+  Retry the same DELETE if Storage was unavailable. The same completed deletion succeeds again.
+}

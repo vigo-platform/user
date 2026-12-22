@@ -128,7 +128,21 @@ public class StorageClient {
             }
             completed = true;
             return response.getFile();
-        } catch (IOException | TimeoutException | StatusException | StatusRuntimeException e) {
+        } catch (StatusException | StatusRuntimeException e) {
+            // A transport-level RESOURCE_EXHAUSTED can mean an oversized reply after commit.
+            var status = Status.fromThrowable(e);
+            if (status.getCode() == Status.Code.INVALID_ARGUMENT) {
+                if ("Unsupported file type".equals(status.getDescription())) {
+                    throw new StorageUnavailableException("UNSUPPORTED_MEDIA_TYPE", "Unsupported file type", 415);
+                }
+                throw new StorageUnavailableException("INVALID_PROGRAM_FILE", "Invalid program file", 400);
+            }
+            if (status.getCode() == Status.Code.RESOURCE_EXHAUSTED
+                    && "File exceeds the size limit".equals(status.getDescription())) {
+                throw new StorageUnavailableException("PROGRAM_FILE_TOO_LARGE", "File exceeds the size limit", 413);
+            }
+            throw unavailable();
+        } catch (IOException | TimeoutException e) {
             throw unavailable();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -197,6 +211,20 @@ public class StorageClient {
         }
     }
 
+    /** Only for an authorized, unpublished draft already marked DELETING by User. */
+    public void deleteProgram(UUID fileId, long coachId) {
+        try {
+            var result = blocking.withDeadlineAfter(timeout.toMillis(), TimeUnit.MILLISECONDS)
+                    .deleteFile(DeleteFileRequest.newBuilder().setFileId(fileId.toString()).setOwnerUserId(coachId).build());
+            if (!fileId.toString().equals(result.getFileId()) || result.getStatus() != FileStatus.FILE_STATUS_DELETED) {
+                throw unavailable();
+            }
+        } catch (StatusRuntimeException e) {
+            // A retried deletion can arrive after Storage committed but the response was lost.
+            if (e.getStatus().getCode() != Status.Code.NOT_FOUND) throw translate(e);
+        }
+    }
+
     public FileMetadata metadata(UUID fileId) {
         try {
             return blocking.withDeadlineAfter(timeout.toMillis(), TimeUnit.MILLISECONDS)
@@ -225,6 +253,9 @@ public class StorageClient {
             if (ttl != null && !ttl.isZero()) request.setTtlSeconds((int) Math.min(Integer.MAX_VALUE, ttl.getSeconds()));
             var response = blocking.withDeadlineAfter(timeout.toMillis(), TimeUnit.MILLISECONDS)
                     .createPrivateDownloadUrl(request.build());
+            if (!fileId.toString().equals(response.getFileId())) {
+                throw new StorageUnavailableException("STORAGE_INVALID_LINK", "Unexpected download file", 503);
+            }
             return new TemporaryLink(response.getUrl(), response.getExpiresAt());
         } catch (StatusRuntimeException e) {
             throw translate(e);

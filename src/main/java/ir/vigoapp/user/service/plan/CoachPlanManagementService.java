@@ -79,7 +79,14 @@ public class CoachPlanManagementService {
     public ManagedCoachPlan patch(long coachId, Long planId, JsonNode body) {
         return write("patch", coachId, planId, outcome -> {
             var plan = lockEditablePlan(coachId, planId);
-            var before = view(plan);
+            boolean locked = plans.hasSubscriptions(planId);
+            if (locked && body != null && body.isObject() && body.propertyNames().stream()
+                    .anyMatch(Set.of("includes", "features", "fields", "fieldValues", "featureIds", "durationDays")::contains)) {
+                throw new ApiException(409, "PLAN_STRUCTURE_LOCKED",
+                        "This plan has subscriptions. Create a new plan to change services, fields or duration.",
+                        "این پلن به شاگرد اختصاص یافته است. برای تغییر خدمات، ویژگی‌ها، فیلدها یا مدت، پلن جدید بسازید");
+            }
+            var before = view(plan, locked);
             if (body != null && body.isObject() && body.isEmpty()) {
                 outcome.saved(plan, Map.of());
                 return before;
@@ -92,7 +99,7 @@ public class CoachPlanManagementService {
             selections.clearFieldValues(planId, submission.touchedFieldIds());
             selections.removeFeatures(planId, submission.removedFeatureIds());
             persist(plan, submission);
-            var updated = view(plan);
+            var updated = view(plan, locked);
             outcome.saved(plan, planChanges(before, updated));
             return updated;
         });
@@ -103,6 +110,7 @@ public class CoachPlanManagementService {
             // Serialize recommendation changes for this coach before locking individual plans.
             coaches.lockForPlanRecommendation(coachId).orElseThrow(ApiException::forbidden);
             var plan = lockEditablePlan(coachId, planId);
+            if (plan.isPrivateOnly()) throw ApiException.conflict("PRIVATE_PLAN");
             if (plan.isRecommended()) {
                 outcome.saved(plan, Map.of());
                 return null;
@@ -292,8 +300,10 @@ public class CoachPlanManagementService {
 
     @Transactional(readOnly = true)
     public List<ManagedCoachPlan> own(long coachId) {
+        var locked = plans.assignedPlanIds(coachId);
         return coaches.findByUserId(coachId)
-                .map(coach -> plans.findByCoachIdOrderByCreatedAtDesc(coach.getUserId()).stream().map(this::view).toList())
+                .map(coach -> plans.findByCoachIdOrderByCreatedAtDesc(coach.getUserId()).stream()
+                        .map(plan -> view(plan, locked.contains(plan.getId()))).toList())
                 .orElseGet(List::of);
     }
 
@@ -303,12 +313,12 @@ public class CoachPlanManagementService {
         var pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
         Page<CoachPlan> result;
         if (coachId != null) {
-            if (!isPublicCoach(coachId)) return Views.page(Page.empty(pageable), this::view);
-            result = plans.findByCoachIdAndActiveTrueAndArchivedFalse(coachId, pageable);
+            if (!isPublicCoach(coachId)) return Views.page(Page.<CoachPlan>empty(pageable), this::view);
+            result = plans.findByCoachIdAndActiveTrueAndArchivedFalseAndPrivateOnlyFalse(coachId, pageable);
         } else {
             var approved = coaches.findApprovedCoachIds(CoachStatus.APPROVED, AccountStatus.ACTIVE, Role.COACH);
-            if (approved.isEmpty()) return Views.page(Page.empty(pageable), this::view);
-            result = plans.findByCoachIdInAndActiveTrueAndArchivedFalse(approved, pageable);
+            if (approved.isEmpty()) return Views.page(Page.<CoachPlan>empty(pageable), this::view);
+            result = plans.findByCoachIdInAndActiveTrueAndArchivedFalseAndPrivateOnlyFalse(approved, pageable);
         }
         return Views.page(result, this::view);
     }
@@ -316,14 +326,14 @@ public class CoachPlanManagementService {
     @Transactional(readOnly = true)
     public ManagedCoachPlan detail(Long planId) {
         var plan = plans.findById(planId).orElseThrow(ApiException::notFound);
-        boolean visible = plan.getStatus() == PlanStatus.ACTIVE && isPublicCoach(plan.getCoachId());
+        boolean visible = !plan.isPrivateOnly() && plan.getStatus() == PlanStatus.ACTIVE && isPublicCoach(plan.getCoachId());
         if (!visible) throw ApiException.notFound();
         return view(plan);
     }
 
     @Transactional(readOnly = true)
     public CoachPlan requirePurchasable(Long planId) {
-        var plan = plans.findById(planId).orElseThrow(ApiException::notFound);
+        var plan = plans.findById(planId).filter(x -> !x.isPrivateOnly()).orElseThrow(ApiException::notFound);
         if (plan.isArchived()) throw ApiException.conflict("PLAN_ARCHIVED");
         if (!plan.isActive()) throw ApiException.conflict("PLAN_INACTIVE");
         return plan;
@@ -358,6 +368,10 @@ public class CoachPlanManagementService {
     }
 
     private ManagedCoachPlan view(CoachPlan plan) {
+        return view(plan, false);
+    }
+
+    private ManagedCoachPlan view(CoachPlan plan, boolean locked) {
         long planId = plan.getId();
         var features = selections.findSelectedFeatures(planId).stream()
                 .map(feature -> new Label(feature.id(), feature.code(), feature.label()))
@@ -375,6 +389,6 @@ public class CoachPlanManagementService {
         return new ManagedCoachPlan(planId, plan.getCoachId(), plan.getTitle(), plan.getSummary(),
                 plan.getDescription(), plan.getPrice(), plan.getCompareAtPrice(), plan.getCurrency(),
                 plan.getDurationDays(), plan.getFirstDeliveryDays(), includes.findCodesForPlan(planId), features, fieldValues,
-                plan.getStatus(), plan.isActive(), plan.isArchived(), plan.getCreatedAt(), plan.getUpdatedAt());
+                plan.getStatus(), plan.isActive(), plan.isArchived(), plan.getCreatedAt(), plan.getUpdatedAt(), plan.isPrivateOnly(), locked);
     }
 }

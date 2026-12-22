@@ -239,10 +239,12 @@ final class ProgramUploadMultipart {
         StandardServletMultipartResolver multipartResolver(MultipartProperties properties) {
             var upload = PathPatternRequestMatcher.withDefaults().matcher(
                     HttpMethod.POST, SubscriptionProgramUploadController.PATH);
+            var shared = PathPatternRequestMatcher.withDefaults().matcher(
+                    HttpMethod.POST, SubscriptionProgramUploadController.SHARED_PATH);
             var resolver = new StandardServletMultipartResolver() {
                 @Override
                 public boolean isMultipart(HttpServletRequest request) {
-                    return super.isMultipart(request) && !upload.matches(request);
+                    return super.isMultipart(request) && !upload.matches(request) && !shared.matches(request);
                 }
             };
             resolver.setResolveLazily(properties.isResolveLazily());

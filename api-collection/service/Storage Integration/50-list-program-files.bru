@@ -1,0 +1,38 @@
+meta {
+  name: 50 List drafts and delivery history
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/program-files?page=0&size=20
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+params:query {
+  page: 0
+  size: 20
+}
+
+tests {
+  test("List drafts and delivery history", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    for (const file of data.content) {
+      expect(file.service).to.be.a("string");
+      expect(file.file_status).to.be.oneOf(["DRAFT", "CURRENT", "SUPERSEDED", "DELETING"]);
+      expect(file).not.to.have.property("url");
+    }
+  });
+}
+
+docs {
+  COACH. Page is zero-based, size 1 to 100. Only DRAFT can be published or discarded.
+  Previous versions stay private. A missing or foreign subscription returns 404.
+}

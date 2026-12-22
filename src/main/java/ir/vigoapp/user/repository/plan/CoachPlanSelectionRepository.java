@@ -36,7 +36,7 @@ public class CoachPlanSelectionRepository {
                     LIMIT 3
                 ) feature ON TRUE
                 WHERE plan.coach_user_id = :coachId
-                    AND (NOT :publicOnly OR (plan.is_active AND NOT plan.is_archived))
+                    AND (NOT :publicOnly OR (plan.is_active AND NOT plan.is_archived AND NOT plan.private_only))
                 ORDER BY plan.id, feature.display_order, feature.id
                 """).param("coachId", coachId).param("publicOnly", publicOnly).query(rows -> {
             Map<Long, List<Label>> features = new HashMap<>();

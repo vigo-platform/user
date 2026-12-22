@@ -42,6 +42,7 @@ class CredentialServiceTest {
   assertThat(capture.getValue().getFirstName()).isEqualTo("A");
   assertThat(capture.getValue().getLastName()).isEqualTo("B");
   verify(users).serializeEmail("a@example.com");
+  verify(users).linkAssignedAthlete("a@example.com", 4L);
   verify(athleteInvitations).revokePendingForRegistration(eq("a@example.com"),eq(0L),any());
   verify(events).emit(eq(capture.getValue()),eq("UserRegistered"),argThat(data->capture.getValue().getId().equals(data.get("user_id"))));
  }

@@ -1,0 +1,40 @@
+meta {
+  name: 55 Assign plan to athlete
+  type: http
+  seq: 16
+}
+
+post {
+  url: {{base_url}}/api/v1/coaches/me/athletes/{{roster_athlete_id}}/subscriptions
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+body:json {
+  {
+    "planId": {{plan_id}},
+    "assessmentRequired": false,
+    "idempotencyKey": "{{assignment_key}}",
+    "description": "دوره اول"
+  }
+}
+
+tests {
+  test("Assign plan to athlete", function () {
+    expect(res.getStatus()).to.equal(201);
+    const { data } = res.getBody();
+    expect(data.source).to.equal("COACH_ASSIGNED");
+    expect(data.workflow_status).to.be.a("string");
+  });
+}
+
+docs {
+  COACH. Athlete ID is the roster ID, even for an unregistered athlete. No payment is created.
+  Set assessmentRequired=true to wait for submission. For scheduled start add startsAt in UTC.
+  Optional amount and durationDays default to the plan quote. Reuse the UUID only on retry.
+  409 SUBSCRIPTION_OVERLAP, ASSIGNMENT_KEY_REUSED, ASSESSMENT_DISABLED or PLAN_INACTIVE.
+}

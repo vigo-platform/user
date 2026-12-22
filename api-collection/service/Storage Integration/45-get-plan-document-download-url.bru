@@ -21,6 +21,7 @@ tests {
   test("Returns a short-lived link", function () {
     const body = res.getBody();
     expect(body.success).to.equal(true);
+    expect(res.getHeader("cache-control")).to.include("no-store");
     expect(body.data.url).to.be.a("string").and.not.empty;
   });
 }
@@ -31,6 +32,7 @@ docs {
   - an ADMIN,
   - an athlete with an ACTIVE subscription whose end date is in the future.
 
+  The athlete dashboard exposes sharedFileAvailable. Links last at most 600 seconds.
   Everyone else gets 403 before Storage is contacted. A plan without a document
   returns 404 PLAN_FILE_MISSING.
 

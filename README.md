@@ -14,7 +14,7 @@ Java 21, Spring Boot **4.1.2**, Maven wrapper 3.9.16 copied from API Gateway. Gr
 | SCRUM-45 — Transactional outbox/Kafka user.events | OutboxWriter/OutboxRelay; aggregate sequences, stable IDs, head-of-line leasing/fencing, broker ACK before mark | rollback, retry/reclaim, concurrent worker, real Kafka IT |
 | SCRUM-46 — Unit/integration/security review | `src/test/`, explicit integration profile; security decisions below | exact commands/results below; live infra limitations remain |
 
-**No public registration or auth endpoint.** No login, password policy/hashing/verification, OTP, token issuance/refresh, plans, relations, media, or internal REST APIs. Password change/reset authorization belongs to Auth; User stores the complete encoded hash unchanged. Credential values are never part of REST DTOs, event payloads or application logging. Unknown request fields are rejected, including role/status/email/phone in profile updates.
+**No public registration or auth endpoint.** Auth handles login, password credentials, OTP and token issuance. Password change/reset authorization belongs to Auth; User stores the complete encoded hash unchanged. Credential values are never part of REST DTOs, event payloads or application logging. Unknown request fields are rejected, including role/status/email/phone in profile updates.
 
 ### Supported HTTP operations
 
@@ -90,16 +90,141 @@ only `producer=auth-service` OTP commands, so coach emails need a future bridge.
 
 Static `/me` matchers precede numeric account-ID routes. The coach list and individual public coach profiles are accessible without authentication via **GET**. Unimplemented routes/methods are denied by default. REST JSON uses bilingual English/Persian envelopes and generally uses camelCase. Actuator endpoints use their standard formats. User/coach pagination is deterministic, size 1–100, page >=0. Approval/rejection only from PENDING. Editing REJECTED re-submits to PENDING, and approved edits apply immediately. `minPlanPrice` and `activeAthletesCount` are placeholders.
 
-Both public coach endpoints return `has_active_plan`, `price`, `compare_at_price`, and `currency`. Only active, unarchived plans qualify. The eligible plan with the lowest ID sets the currency for the quote. Within that currency, the lowest price wins, with ties broken by plan ID. `compare_at_price` is nullable. When no plan qualifies, `has_active_plan` is `false` and both amounts and `currency` are `null`.
+Both public coach endpoints return `has_active_plan`, `price`, `compare_at_price`, and `currency`. Only active, unarchived public plans qualify. The eligible plan with the lowest ID sets the currency for the quote. Within that currency, the lowest price wins, with ties broken by plan ID. `compare_at_price` is nullable. When no plan qualifies, `has_active_plan` is `false` and both amounts and `currency` are `null`.
+
+### Role dashboards
+
+The **Dashboards** folder in the [Bruno collection](api-collection/service/bruno.json)
+contains one authenticated GET per role. No request accepts an end-user or coach ID.
+All return the standard envelope with `Cache-Control: no-store`.
+
+| Path | Role | Data |
+| --- | --- | --- |
+| `/api/v1/coaches/me/dashboard` | Approved COACH | `statistics`, `actionRequired.lastFivePendingPrograms`, `recentActivity.lastFiveAthletes` |
+| `/api/v1/users/me/dashboard` | ATHLETE | `statistics`, `actionRequired.pendingAssessments`, `actionRequired.pendingPrograms`, `recentActivity.lastFivePrograms` across coaches |
+| `/api/v1/admin/dashboard` | ADMIN | `statistics`, `actionRequired.pendingCoachApplications` and `actionRequired.pendingCoachProfiles` |
+
+A live term is ACTIVE with `startsAt <= now < endsAt`. Expiring means live and
+ending within seven days, inclusive. Roster counts exclude archived entries.
+Each subscription counts once, independent of file count and revision history.
+The pending queue includes only first deliveries with a submitted or waived
+assessment. The coach sees latest enrollments first, including unlinked athletes.
+Athletes see only the latest publication per live term, newest delivery first.
+Ties use descending IDs. Counts cover the full set, lists return up to five rows.
+
+Flyway V30 adds indexes for live terms under a coach or athlete. The read-only
+transaction shares a repeatable snapshot across the counts and cards. The test
+suite checks the dashboard SELECT budgets of 3, 2 and 1 respectively excluding
+authentication. Dashboards never request Storage links. Issue links on demand.
+
+### Coach-assigned plans
+
+See the [compact frontend API reference](docs/vigo-dashboard-and-programs-api.md) for all dashboard, roster, plan, checkout, assessment and file routes, including Bruno request IDs.
+
+Flyway V29 adds manual terms to the same `plan_subscriptions` table used by checkout.
+No payment or order is created. The athlete can have independent terms with multiple
+coaches. Scope every file, submission and revision to the **subscription ID**.
+Use the coach-facing roster ID for enrollment, even when the account does not exist.
+
+| Method under `/api/v1/coaches/me` | Action |
+| --- | --- |
+| `POST /athletes/{athleteId}/subscriptions` | Enroll an active roster row in an owned active plan. Returns 201. |
+| `GET /athletes/{athleteId}/subscriptions` | List this athlete's terms with page, size and optional delivered filter. |
+| `GET /subscriptions/{subscriptionId}` | Read progress, services, latest revision and coach-only draft state. |
+| `GET /athletes/{athleteId}/programs/latest` | Read the latest published term and its current service/file IDs for this coach’s roster. Returns null when no publication exists. |
+| `PATCH /subscriptions/{subscriptionId}` | Edit manual amount or description. An empty string clears the note. |
+| `PATCH /subscriptions/{subscriptionId}/cancel` | Cancel a manual term, preserving history. Repeat is safe. |
+
+```json
+{
+  "planId": 42,
+  "assessmentRequired": false,
+  "idempotencyKey": "f606bf27-4807-4064-8fde-645e3b17d252"
+}
+```
+
+Optional `startsAt` defaults to now. Access runs from that instant, including any
+time spent waiting for signup, assessment or files. `durationDays` (1–365) and
+`amount` (nonnegative, IRR) default to the plan quote. `description` is the
+coach's note (max 2000 characters). Retry the original request with the same UUID.
+Reusing it with different input returns 409 `ASSIGNMENT_KEY_REUSED`. Overlapping
+manual enrollment in the same plan returns 409 `SUBSCRIPTION_OVERLAP`.
+
+A verified email signup can claim one unambiguous active roster entry with an
+assigned term. With multiple unlinked entries, use a selected invitation or let
+each coach connect the verified existing account. A name or phone alone never
+claims a program. Linking a roster entry fills its terms' account in place.
+A private template uses `privateOnly: true` on plan creation. It stays out of
+public listings, quotes and checkout. After first enrollment, `structure_locked`
+(`structureLocked` on write responses) stays true even after cancellation. Omit
+includes, features, fields, featureIds, fieldValues and durationDays on PATCH
+or receive 409 `PLAN_STRUCTURE_LOCKED`. Title, summary, description, price,
+compareAtPrice and firstDeliveryDays can still change.
 
 ### Subscription program delivery
 
 | Method and path | Access and response data |
 | --- | --- |
-| `GET /api/v1/coaches/me/subscriptions?page=0&size=20` | COACH. One row per owned subscription, newest first, size 1–100. Each row includes `subscription_id`, `athlete_id`, `athlete_display_name`, `plan_id`, `plan_title`, `subscription_status`, `starts_at`, `ends_at`, `delivery_status`, `program_revision` and `program_assigned_at`. |
-| `POST /api/v1/coaches/me/subscriptions/{subscription_id}/program-files` | Owning COACH on an active subscription, when enabled. Send one multipart part named `file`. Returns `201` with `file_id` and `Cache-Control: no-store`. |
-| `PUT /api/v1/coaches/me/subscriptions/{subscription_id}/program` | Owning COACH. Send `file_id` (UUID) and `expected_revision` (integer, `0` for the first assignment). Returns `subscription_id`, `file_id`, `delivery_status`, `program_revision` and `program_assigned_at`. |
-| `GET /api/v1/users/me/subscriptions/{subscription_id}/program/download-url` | The subscribing ATHLETE. Returns `subscription_id`, `program_revision`, `url` and `expires_at` with `Cache-Control: no-store`. |
+| `GET /api/v1/coaches/me/subscriptions?page=0&size=20` | COACH. Filter by optional `rosterAthleteId` (dashboard record) and `delivered`. Rows include the account `athlete_id`, optional `roster_athlete_id`, `assessment_status`, `can_send_program`, delivery status and revision. |
+| `POST /api/v1/coaches/me/subscriptions/{subscription_id}/program-files` | Owning COACH on a live, eligible subscription. Upload one multipart `file` per required service with header `X-Program-Service`. Returns 201 with `file_id` and `service`. |
+| `GET /api/v1/coaches/me/subscriptions/{subscription_id}/program-files` | Owning COACH. Page through DRAFT, CURRENT, SUPERSEDED and DELETING files. Legacy metadata can be null. |
+| `GET /api/v1/coaches/me/subscriptions/{subscription_id}/program-files/{file_id}/download-url` | Owning COACH. Preview a visible file of this active subscription, including older revisions. |
+| `DELETE /api/v1/coaches/me/subscriptions/{subscription_id}/program-files/{file_id}` | Owning COACH. Discard a draft. Retry the same request if deletion remains in DELETING. A repeat after success returns 200. |
+| `PUT /api/v1/coaches/me/subscriptions/{subscription_id}/program` | Owning COACH. Publish the complete `files` array with `expected_revision` from the coach list (zero initially). A single service also accepts `file_id`. |
+| `GET /api/v1/users/me/subscriptions` | ATHLETE. See [purchase and delivery fields](docs/plan-purchase.md#list-my-subscriptions). |
+| `GET /api/v1/users/me/subscriptions/{subscription_id}/program/download-url?service=WORKOUT` | Subscribing ATHLETE. Returns only the latest published revision with `url`, `expires_at` and `Cache-Control: no-store`. |
+
+Read `workflow_status` on the coach dashboard and `workflowStatus` on the athlete
+dashboard. After an optional `SCHEDULED` period, a manual term with
+`assessmentRequired: true` waits in `WAITING_FOR_ASSESSMENT` until final submission.
+This option requires the assessment flag, else 409 `ASSESSMENT_DISABLED`.
+Without a form it starts at `WAITING_FOR_PROGRAM`. A coach can stop here or add
+private drafts when `can_send_program` is true. Show one upload input per
+`required_services`, based on the service catalog. The coach can see
+`PROGRAM_DRAFT`, `WAITING_FOR_PLAN_FILE` or `READY_TO_PUBLISH`.
+The athlete sees no draft details. A published subscription stays `DELIVERED`
+while the coach prepares a replacement. Check `can_publish` for bundle readiness.
+
+Attach one shared document to the plan before publication. For a three-service
+plan send the following body after uploading three distinct drafts for this term.
+
+```json
+{
+  "expected_revision": 0,
+  "files": [
+    {"service": "WORKOUT", "file_id": "0705d5f1-b707-4272-98ea-2a5210800001"},
+    {"service": "NUTRITION", "file_id": "0705d5f1-b707-4272-98ea-2a5210800002"},
+    {"service": "SUPPLEMENT", "file_id": "0705d5f1-b707-4272-98ea-2a5210800003"}
+  ]
+}
+```
+
+An incomplete set gives 409 `PROGRAM_FILES_INCOMPLETE`, a mismatched draft
+409 `PROGRAM_DRAFT_REQUIRED`, a repeated service or ID 400 `DUPLICATE_PROGRAM_FILE`,
+and a missing shared document 409 `PLAN_FILE_REQUIRED`. Each replacement is a
+complete fresh set. Publishing is atomic. Existing single-file history uses
+`PROGRAM` and remains readable. Omit the service only for a single-file response.
+
+For website checkout, enable `APP_ASSESSMENT_ENABLED=true` before purchase so
+the existing assessment flow captures the plan selection. New checkout fails with
+`409 ASSESSMENT_DISABLED` if the flag is off, or `409 ASSESSMENT_SCOPE_UNAVAILABLE`
+if there are no services to capture. Existing bound Order ID replays are preserved; unbound references must still have a supported scope. After settlement,
+the athlete must submit the assessment for this exact subscription. User checks
+the existing submitted timestamp before accepting program bytes and again before
+publishing. A missing submission or saved draft gives `409 ASSESSMENT_REQUIRED`.
+A purchase without a matching supported scope gives `409 ASSESSMENT_SCOPE_UNAVAILABLE`,
+including purchases predating scope capture. Enabling the flag later does not
+backfill missing snapshots. Previously published programs remain accessible
+during the subscription. A manual term without an assessment and a legacy term without a purchase or order
+are `NOT_REQUIRED`. Adding an athlete to a roster alone grants no file access.
+
+V28 extends the upload ledger and projects the latest assignment and assessment
+state through `subscription_program_status`. The `subscription_program_files`
+view combines historical deliveries and managed uploads without copying rows.
+Grant the runtime role SELECT on both views and access to the new upload columns
+when running migrations under a different owner. Draft deletion commits DELETING
+under the same subscription lock as publishing, then requests Storage deletion.
+DELETED retains the UUID reservation. Delivery history is immutable.
 
 The coach list includes all recorded subscription states, including `PENDING_PAYMENT`,
 and shows an elapsed `ACTIVE` subscription as `EXPIRED`. Assignment and link issuance
@@ -123,7 +248,7 @@ of shared files detached before V17. Malformed creation timestamps receive
 `503 STORAGE_INVALID_FILE_METADATA`. Keep the User PostgreSQL and Storage clocks
 synchronized for this cutoff. Upload a fresh file UUID for each subscription and
 each replacement. The first assignment
-publishes revision `1`. Repeating the current file returns the current revision and
+publishes revision `1`. Repeating the current file set returns the current revision and
 timestamp. A different file with a stale expected revision receives
 `409 PROGRAM_REVISION_CONFLICT`, and a UUID already used for a different delivery,
 an earlier revision, or a shared plan receives `409 PROGRAM_FILE_ALREADY_ASSIGNED`.
@@ -154,9 +279,37 @@ and `INSERT` on `plan_file_assignments` and `UPDATE` on its `file_id` column
 for the legacy trigger's upsert. Upgraded writers also need `SELECT` on
 `subscription_program_rollout`.
 
+#### Shared plan document
+
+A shared document is visible to every active subscriber of the plan, independently
+of individual programs and assessments. The owning coach sees `shared_file_id`
+in `GET /api/v1/coaches/me/plan/{plan_id}`.
+
+| Route | Behavior |
+| --- | --- |
+| `POST /api/v1/plans/{plan_id}/file` | Owner uploads a multipart `file`. A 201 response means the private INTERNAL_DOCUMENT is attached immediately, replacing the previous reference. |
+| `PUT /api/v1/plans/{plan_id}/file` | Owner attaches an existing private INTERNAL_DOCUMENT via JSON `file_id`. |
+| `GET /api/v1/plans/{plan_id}/file/download-url` | Owner, admin or current subscriber. The signature is capped at ten minutes and, for subscribers, the end of access. |
+| `DELETE /api/v1/plans/{plan_id}/file?file_id={uuid}` | Owner detaches the expected reference. Other plans can keep using the same Storage object. |
+
+Detaching a required guide for a live published term returns 409 `PLAN_FILE_IN_USE`.
+Replace the guide directly with POST or PUT to preserve access.
+A concurrent replacement during signing or a stale detach returns
+`409 PLAN_FILE_CHANGED`. Refresh the current document before retrying.
+Storage upload and plan attachment are separate commits. Check the plan after an
+uncertain result. An unattached upload may require reconciliation in Storage.
+
+In [Bruno](api-collection/service/bruno.json), copy the collection's `.env.example`
+to a local `.env`. Use 55 for manual enrollment, 56 to list, 58 to edit and 59
+to cancel an explicit test term. Select a subscription in 57 or 46, repeat 47 for
+each service, then use 50, 51 and 48 in **Storage Integration**. Use the athlete token for 49.
+For a shared document use 53 or 44, then 45. Requests 52 and 54 require explicit
+cleanup identifiers. Verify local request overrides before executing a mutation.
+
 #### Subscription program upload
 
-`PROGRAM_UPLOAD_ENABLED` defaults to `false`. User authorizes the active coach and
+`PROGRAM_UPLOAD_ENABLED` defaults to `false` and controls both multipart uploads.
+For a personal program, User authorizes the active coach and
 owned subscription before reading the body and rechecks both before and after
 the Storage RPC. The upload accepts a 20 MiB file in a 21 MiB request, with at
 most two in-flight uploads per replica and a 15-second elapsed body budget.

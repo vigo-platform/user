@@ -59,13 +59,16 @@ public class SecurityConfig {
    .requestCache(c->c.disable()).formLogin(c->c.disable()).httpBasic(c->c.disable()).logout(c->c.disable())
    .authorizeHttpRequests(a->{
     if("true".equalsIgnoreCase(environment.getProperty("app.subscription-program-upload.enabled")))
-     a.requestMatchers(POST,SubscriptionProgramUploadController.PATH).hasRole("COACH");
+     a.requestMatchers(POST,SubscriptionProgramUploadController.PATH,SubscriptionProgramUploadController.SHARED_PATH).hasRole("COACH");
     if ("true".equalsIgnoreCase(environment.getProperty("app.assessment.enabled"))) {
      a.requestMatchers(GET,SubscriptionAssessmentController.ATHLETE_PATH).hasRole("ATHLETE")
       .requestMatchers(PUT,SubscriptionAssessmentController.ATHLETE_PATH).hasRole("ATHLETE")
       .requestMatchers(GET,SubscriptionAssessmentController.COACH_PATH).hasRole("COACH");
     }
     a
+    .requestMatchers(GET,"/api/v1/coaches/me/dashboard").hasRole("COACH")
+    .requestMatchers(GET,"/api/v1/users/me/dashboard").hasRole("ATHLETE")
+    .requestMatchers(GET,"/api/v1/admin/dashboard").hasRole("ADMIN")
     // Anonymous coach applications: the only intentionally unauthenticated write path.
     .requestMatchers(POST,"/api/v1/coaches/applications").permitAll()
     .requestMatchers(GET,"/api/v1/coaches/applications/{lookup_token}").permitAll()
@@ -77,9 +80,18 @@ public class SecurityConfig {
     // Plan document: business authorization happens in PlanFileService.
     .requestMatchers(GET,"/api/v1/plans/{plan_id}/file/download-url").authenticated()
     .requestMatchers(PUT,"/api/v1/plans/{plan_id}/file").hasRole("COACH")
+    .requestMatchers(DELETE,"/api/v1/plans/{plan_id}/file").hasRole("COACH")
     .requestMatchers(POST,"/api/v1/users/me/plans/{plan_id}/purchase").hasRole("ATHLETE")
     .requestMatchers(GET,"/api/v1/users/me/subscriptions").hasRole("ATHLETE")
-    .requestMatchers(GET,"/api/v1/coaches/me/subscriptions").hasRole("COACH")
+    .requestMatchers(POST,"/api/v1/coaches/me/athletes/{athleteId}/subscriptions").hasRole("COACH")
+    .requestMatchers(PATCH,"/api/v1/coaches/me/subscriptions/{id}",
+     "/api/v1/coaches/me/subscriptions/{id}/cancel").hasRole("COACH")
+    .requestMatchers(GET,"/api/v1/coaches/me/subscriptions",
+     "/api/v1/coaches/me/subscriptions/{id}", "/api/v1/coaches/me/athletes/{athleteId}/subscriptions",
+     "/api/v1/coaches/me/athletes/{athleteId}/programs/latest",
+     "/api/v1/coaches/me/subscriptions/{subscription_id}/program-files",
+     "/api/v1/coaches/me/subscriptions/{subscription_id}/program-files/{file_id}/download-url").hasRole("COACH")
+    .requestMatchers(DELETE,"/api/v1/coaches/me/subscriptions/{subscription_id}/program-files/{file_id}").hasRole("COACH")
     .requestMatchers(PUT,"/api/v1/coaches/me/subscriptions/{subscription_id}/program").hasRole("COACH")
     .requestMatchers(GET,"/api/v1/users/me/subscriptions/{subscription_id}/program/download-url").hasRole("ATHLETE")
     .requestMatchers(GET,"/api/v1/admin/coaches/applications","/api/v1/admin/coaches/applications/{application_id}").hasRole("ADMIN")

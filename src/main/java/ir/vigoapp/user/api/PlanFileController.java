@@ -7,6 +7,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import org.springframework.security.core.Authentication;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
@@ -18,7 +20,7 @@ import java.util.UUID;
  */
 @RestController
 @RequestMapping("/api/v1/plans")
-public class PlanFileController {
+public class PlanFileController implements FileRequestErrors {
     private final PlanFileService files;
 
     public PlanFileController(PlanFileService files) { this.files = files; }
@@ -33,9 +35,10 @@ public class PlanFileController {
 
     /** Athlete with a live subscription, the owning coach, or an ADMIN. */
     @GetMapping("/{plan_id}/file/download-url")
-    public Envelope<?> downloadUrl(Authentication a, @PathVariable @Positive long plan_id) {
+    public ResponseEntity<?> downloadUrl(Authentication a, @PathVariable @Positive long plan_id) {
         var link = files.downloadLink(id(a), role(a), plan_id);
-        return Envelope.ok(Map.of("plan_id", plan_id, "url", link.url(), "expires_at", link.expiresAt()));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(Envelope.ok(Map.of("plan_id", plan_id, "url", link.url(), "expires_at", link.expiresAt())));
     }
 
     /** Owner coach attaches a private document to the plan. */
@@ -44,6 +47,13 @@ public class PlanFileController {
                               @Valid @RequestBody PlanFile body) {
         files.attach(id(a), plan_id, body.file_id());
         return Envelope.ok(Map.of("plan_id", plan_id, "file_id", body.file_id().toString()));
+    }
+
+    @DeleteMapping("/{plan_id}/file")
+    public Envelope<Void> detach(Authentication a, @PathVariable @Positive long plan_id,
+                                 @RequestParam("file_id") UUID fileId) {
+        files.detach(id(a), plan_id, fileId);
+        return Envelope.ok(null);
     }
 
     public record PlanFile(@NotNull UUID file_id) { }

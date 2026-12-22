@@ -1,0 +1,34 @@
+meta {
+  name: 54 Detach the current shared document
+  type: http
+  seq: 15
+}
+
+delete {
+  url: {{base_url}}/api/v1/plans/{{plan_id}}/file?file_id={{detach_file_id}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+params:query {
+  file_id: {{detach_file_id}}
+}
+
+tests {
+  test("Detach the current shared document", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data).to.equal(null);
+  });
+}
+
+docs {
+  COACH. Set USER_DETACH_FILE_ID to the exact shared_file_id from owned plan details.
+  409 PLAN_FILE_IN_USE for active deliveries. Replace with 53 instead.
+  409 PLAN_FILE_CHANGED if another document is current. No Storage object is deleted.
+}

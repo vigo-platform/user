@@ -71,7 +71,7 @@ public class UserGrpcEndpoint extends UserServiceGrpc.UserServiceImplBase {
    } catch (ApiException e) {
     throw switch (e.code) {
      case "NOT_FOUND" -> Status.NOT_FOUND.asRuntimeException();
-     case "ORDER_ID_MISMATCH", "ORDER_SUBSCRIPTION_CANCELLED", "ATHLETE_HAS_ACTIVE_COACH" ->
+     case "ORDER_ID_MISMATCH", "ORDER_SUBSCRIPTION_CANCELLED" ->
        Status.FAILED_PRECONDITION.asRuntimeException();
      default -> e;
     };

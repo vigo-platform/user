@@ -4,7 +4,7 @@ import ir.vigoapp.contracts.storage.v1.FileMetadata;
 import ir.vigoapp.contracts.storage.v1.FileVisibility;
 import ir.vigoapp.user.api.ApiException;
 import ir.vigoapp.user.domain.Role;
-import ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus;
+import ir.vigoapp.contracts.storage.v1.FilePurpose;
 import ir.vigoapp.user.entity.plan.CoachPlan;
 import ir.vigoapp.user.repository.CoachPlanRepository;
 import ir.vigoapp.user.repository.PlanSubscriptionRepository;
@@ -44,24 +44,36 @@ class PlanFileServiceTest {
 
     private static FileMetadata metadata(FileVisibility visibility, long owner) {
         return FileMetadata.newBuilder().setFileId(FILE.toString()).setOwnerUserId(owner)
-                .setVisibility(visibility).setStatus(ir.vigoapp.contracts.storage.v1.FileStatus.FILE_STATUS_ACTIVE).build();
+                .setVisibility(visibility).setPurpose(FilePurpose.INTERNAL_DOCUMENT).setStatus(ir.vigoapp.contracts.storage.v1.FileStatus.FILE_STATUS_ACTIVE).build();
     }
 
     @Test
     void subscribedAthleteGetsATemporaryLink() {
+        when(plans.existsByIdAndCoachIdAndFileId(PLAN, COACH, FILE)).thenReturn(true);
         when(plans.findById(PLAN)).thenReturn(Optional.of(plan(FILE)));
-        when(subscriptions.hasActiveSubscription(eq(PLAN), eq(ATHLETE), eq(SubscriptionStatus.ACTIVE), any(Instant.class)))
-                .thenReturn(true);
+        when(subscriptions.findLivePlanEnd(eq(PLAN), eq(ATHLETE), any(Instant.class)))
+                .thenReturn(Optional.of(Instant.now().plusSeconds(1200)));
         when(storage.metadata(FILE)).thenReturn(metadata(FileVisibility.FILE_VISIBILITY_PRIVATE, COACH));
-        when(storage.privateDownloadUrl(eq(FILE), any())).thenReturn(new StorageClient.TemporaryLink("https://signed", "2026-11-29T10:10:00Z"));
+        when(storage.privateDownloadUrl(eq(FILE), any())).thenReturn(new StorageClient.TemporaryLink("https://signed", Instant.now().plusSeconds(500).toString()));
 
         assertThat(service.downloadLink(ATHLETE, Role.ATHLETE, PLAN).url()).isEqualTo("https://signed");
     }
 
     @Test
+    void documentReplacedWhileSigningDoesNotReturnTheOldLink() {
+        when(plans.findById(PLAN)).thenReturn(Optional.of(plan(FILE)));
+        when(storage.metadata(FILE)).thenReturn(metadata(FileVisibility.FILE_VISIBILITY_PRIVATE, COACH));
+        when(storage.privateDownloadUrl(eq(FILE), any())).thenReturn(
+                new StorageClient.TemporaryLink("https://signed", Instant.now().plusSeconds(120).toString()));
+        when(plans.existsByIdAndCoachIdAndFileId(PLAN, COACH, FILE)).thenReturn(false);
+        assertThatThrownBy(() -> service.downloadLink(COACH, Role.COACH, PLAN))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code).isEqualTo("PLAN_FILE_CHANGED"));
+    }
+
+    @Test
     void athleteWithoutSubscriptionIsDeniedBeforeStorageIsAsked() {
         when(plans.findById(PLAN)).thenReturn(Optional.of(plan(FILE)));
-        when(subscriptions.hasActiveSubscription(eq(PLAN), eq(ATHLETE), any(), any())).thenReturn(false);
+        when(subscriptions.findLivePlanEnd(eq(PLAN), eq(ATHLETE), any())).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.downloadLink(ATHLETE, Role.ATHLETE, PLAN))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status).isEqualTo(403));
@@ -77,9 +89,10 @@ class PlanFileServiceTest {
 
     @Test
     void owningCoachAndAdminAreAllowed() {
+        when(plans.existsByIdAndCoachIdAndFileId(PLAN, COACH, FILE)).thenReturn(true);
         when(plans.findById(PLAN)).thenReturn(Optional.of(plan(FILE)));
         when(storage.metadata(FILE)).thenReturn(metadata(FileVisibility.FILE_VISIBILITY_PRIVATE, COACH));
-        when(storage.privateDownloadUrl(eq(FILE), any())).thenReturn(new StorageClient.TemporaryLink("https://signed", "x"));
+        when(storage.privateDownloadUrl(eq(FILE), any())).thenReturn(new StorageClient.TemporaryLink("https://signed", Instant.now().plusSeconds(500).toString()));
 
         assertThat(service.downloadLink(COACH, Role.COACH, PLAN).url()).isEqualTo("https://signed");
         assertThat(service.downloadLink(999, Role.ADMIN, PLAN).url()).isEqualTo("https://signed");
@@ -94,7 +107,7 @@ class PlanFileServiceTest {
 
     @Test
     void onlyTheOwnerMayAttachAPrivateFile() {
-        when(plans.findById(PLAN)).thenReturn(Optional.of(plan(null)));
+        when(plans.lock(PLAN)).thenReturn(Optional.of(plan(null)));
         when(storage.metadata(FILE)).thenReturn(metadata(FileVisibility.FILE_VISIBILITY_PRIVATE, COACH));
 
         assertThatThrownBy(() -> service.attach(COACH + 1, PLAN, FILE))
@@ -105,8 +118,33 @@ class PlanFileServiceTest {
     }
 
     @Test
+    void detachNeedsTheOwnerAndExpectedCurrentDocument() {
+        var current = plan(FILE);
+        when(plans.lock(PLAN)).thenReturn(Optional.of(current));
+        assertThatThrownBy(() -> service.detach(COACH+1, PLAN, FILE))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status).isEqualTo(403));
+        assertThatThrownBy(() -> service.detach(COACH, PLAN, UUID.randomUUID()))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code).isEqualTo("PLAN_FILE_CHANGED"));
+        assertThat(current.getFileId()).isEqualTo(FILE);
+        service.detach(COACH, PLAN, FILE);
+        service.detach(COACH, PLAN, FILE);
+        assertThat(current.getFileId()).isNull();
+        verifyNoInteractions(storage);
+    }
+
+    @Test
+    void activeDeliveryRequiresAnAtomicReplacementOfTheSharedDocument() {
+        var current = plan(FILE);
+        when(plans.lock(PLAN)).thenReturn(Optional.of(current));
+        when(subscriptions.needsSharedDocument(eq(PLAN), any())).thenReturn(true);
+        assertThatThrownBy(() -> service.detach(COACH, PLAN, FILE))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code).isEqualTo("PLAN_FILE_IN_USE"));
+        assertThat(current.getFileId()).isEqualTo(FILE);
+    }
+
+    @Test
     void publicFileCannotBeAttachedAsPlanDocument() {
-        when(plans.findById(PLAN)).thenReturn(Optional.of(plan(null)));
+        when(plans.lock(PLAN)).thenReturn(Optional.of(plan(null)));
         when(storage.metadata(FILE)).thenReturn(metadata(FileVisibility.FILE_VISIBILITY_PUBLIC, COACH));
 
         assertThatThrownBy(() -> service.attach(COACH, PLAN, FILE))
@@ -114,8 +152,33 @@ class PlanFileServiceTest {
     }
 
     @Test
+    void refusesToShareAnAthleteProgramOrCertificateEvenForTheSameOwner() {
+        when(plans.lock(PLAN)).thenReturn(Optional.of(plan(null)));
+        for (var purpose : new FilePurpose[]{FilePurpose.ATHLETE_PROGRAM, FilePurpose.COACH_CERTIFICATE}) {
+            when(storage.metadata(FILE)).thenReturn(metadata(FileVisibility.FILE_VISIBILITY_PRIVATE, COACH)
+                    .toBuilder().setPurpose(purpose).build());
+            assertThatThrownBy(() -> service.attach(COACH, PLAN, FILE)).isInstanceOf(ApiException.class);
+        }
+        verify(plans, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void sharedDownloadIsBoundedBySubscriptionExpiry() {
+        when(plans.existsByIdAndCoachIdAndFileId(PLAN, COACH, FILE)).thenReturn(true);
+        when(plans.findById(PLAN)).thenReturn(Optional.of(plan(FILE)));
+        when(subscriptions.findLivePlanEnd(eq(PLAN), eq(ATHLETE), any()))
+                .thenReturn(Optional.of(Instant.now().plusSeconds(15)));
+        when(storage.metadata(FILE)).thenReturn(metadata(FileVisibility.FILE_VISIBILITY_PRIVATE, COACH));
+        when(storage.privateDownloadUrl(eq(FILE), any())).thenReturn(
+                new StorageClient.TemporaryLink("https://signed", Instant.now().plusSeconds(300).toString()));
+        assertThatThrownBy(() -> service.downloadLink(ATHLETE, Role.ATHLETE, PLAN))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code).isEqualTo("STORAGE_INVALID_LINK"));
+        verify(storage).privateDownloadUrl(eq(FILE), argThat(ttl -> ttl.toSeconds() <= 15));
+    }
+
+    @Test
     void subscriptionProgramCannotBeAttachedAsSharedPlanDocument() {
-        when(plans.findById(PLAN)).thenReturn(Optional.of(plan(null)));
+        when(plans.lock(PLAN)).thenReturn(Optional.of(plan(null)));
         when(storage.metadata(FILE)).thenReturn(metadata(FileVisibility.FILE_VISIBILITY_PRIVATE, COACH));
         var violation = mock(ConstraintViolationException.class);
         when(violation.getConstraintName()).thenReturn("plan_file_assignments_shared_scope_check");

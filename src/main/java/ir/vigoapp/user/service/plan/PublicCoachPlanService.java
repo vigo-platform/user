@@ -25,7 +25,7 @@ public class PublicCoachPlanService {
 
     /** Used after the profile's public eligibility check, in the same transaction. */
     public List<Summary> summariesForPublicCoach(long coachId) {
-        var summaries = plans.findByCoachIdAndActiveTrueAndArchivedFalseOrderByDisplayOrderAscIdAsc(coachId);
+        var summaries = plans.findByCoachIdAndActiveTrueAndArchivedFalseAndPrivateOnlyFalseOrderByDisplayOrderAscIdAsc(coachId);
         if (summaries.isEmpty()) return List.of();
 
         var previews = selections.findPreviewFeatures(coachId, true);

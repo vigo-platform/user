@@ -1,0 +1,31 @@
+meta {
+  name: 51 Preview selected file as coach
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/program-files/{{program_file_id}}/download-url
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Preview selected file as coach", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.url).to.be.a("string").and.not.empty;
+    expect(data.file_id).to.equal(bru.interpolate("{{program_file_id}}"));
+    expect(res.getHeader("cache-control")).to.include("no-store");
+  });
+}
+
+docs {
+  COACH. Use program_file_id from 47 or select one from 50. Only the originating subscription
+  can preview this file. 403 inactive, 404 unavailable or foreign file, 503 failed signing.
+}

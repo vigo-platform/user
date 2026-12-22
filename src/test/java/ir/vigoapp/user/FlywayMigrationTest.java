@@ -24,7 +24,9 @@ class FlywayMigrationTest {
         assertThat(flyway.info().pending()).extracting(MigrationInfo::getScript)
                 .containsSubsequence("V22__coach_athletes.sql", "V23__athlete_invitations.sql",
                         "V24__athlete_invitation_signing_key.sql", "V25__subscription_assessment.sql",
-                        "V26__athlete_invitation_acceptance.sql", "V27__athlete_invitation_code_lookup.sql");
+                        "V26__athlete_invitation_acceptance.sql", "V27__athlete_invitation_code_lookup.sql",
+                        "V28__subscription_program_files.sql", "V29__coach_assigned_programs.sql",
+                        "V30__dashboard_live_subscriptions.sql");
     }
 
     @Test

@@ -3,6 +3,10 @@ meta {
   seq: 8
 }
 
+vars:pre-request {
+  assessment_subscription_id: {{process.env.USER_PROGRAM_SUBSCRIPTION_ID}}
+}
+
 docs {
   Select a local or test environment and use an active ATHLETE access token.
   Start Plan Purchase returns the Order ID. Reuse the UUID when retrying.

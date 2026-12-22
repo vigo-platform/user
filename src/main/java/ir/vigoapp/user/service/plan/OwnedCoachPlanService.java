@@ -24,11 +24,12 @@ public class OwnedCoachPlanService {
         var summaries = plans.findByCoachIdOrderByDisplayOrderAscIdAsc(coachId);
         if (summaries.isEmpty()) return List.of();
 
+        var locked = plans.assignedPlanIds(coachId);
         var previews = selections.findPreviewFeatures(coachId, false);
         return summaries.stream().map(plan -> new Summary(plan.getId(), plan.getTitle(), plan.getSummary(),
                 plan.getPrice(), plan.getCompareAtPrice(), plan.getCurrency(), plan.getDurationDays(),
                 plan.isRecommended(), plan.getDisplayOrder(), previews.getOrDefault(plan.getId(), List.of()),
-                plan.isActive(), plan.isArchived())).toList();
+                plan.isActive(), plan.isArchived(), plan.isPrivateOnly(), locked.contains(plan.getId()))).toList();
     }
 
     public Detail getDetail(long coachId, long planId) {
@@ -38,6 +39,6 @@ public class OwnedCoachPlanService {
                 plan.getPrice(), plan.getCompareAtPrice(), plan.getCurrency(), plan.getDurationDays(),
                 plan.getFirstDeliveryDays(), plan.isRecommended(), plan.getDisplayOrder(),
                 content.includes(), content.features(), content.generalFields(), plan.isActive(), plan.isArchived(),
-                plan.getStatus(), plan.getCreatedAt(), plan.getUpdatedAt());
+                plan.getStatus(), plan.getCreatedAt(), plan.getUpdatedAt(), plan.getFileId(), plan.isPrivateOnly(), plans.hasSubscriptions(planId));
     }
 }

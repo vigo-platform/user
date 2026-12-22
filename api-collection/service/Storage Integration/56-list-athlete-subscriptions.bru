@@ -1,0 +1,33 @@
+meta {
+  name: 56 List athlete subscriptions
+  type: http
+  seq: 17
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/athletes/{{roster_athlete_id}}/subscriptions?page=0&size=20
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+params:query {
+  page: 0
+  size: 20
+  ~delivered: false
+}
+
+tests {
+  test("List athlete subscriptions", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { data } = res.getBody();
+    expect(data.content).to.be.an("array");
+  });
+}
+
+docs {
+  COACH. Includes manual and purchased terms for this roster entry only.
+}

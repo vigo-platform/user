@@ -1,0 +1,34 @@
+meta {
+  name: 58 Edit coach assignment
+  type: http
+  seq: 19
+}
+
+patch {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+body:json {
+  {
+    "amount": 120000,
+    "description": "هفته اول"
+  }
+}
+
+tests {
+  test("Edit coach assignment", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { data } = res.getBody();
+    expect(data.amount).to.equal(120000);
+  });
+}
+
+docs {
+  COACH. Manual terms only. Send an empty description to clear it. 409 NOT_COACH_ASSIGNED or SUBSCRIPTION_CLOSED.
+}

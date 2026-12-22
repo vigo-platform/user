@@ -16,8 +16,12 @@ auth:bearer {
 
 body:json {
   {
-    "file_id": "{{file_id}}"
+    "file_id": "{{shared_file_id}}"
   }
+}
+
+vars:pre-request {
+  plan_id: 2
 }
 
 tests {
@@ -33,9 +37,10 @@ tests {
 
 docs {
   COACH only, and only the coach who owns the plan. The file must already exist
-  in Storage, be PRIVATE, and be owned by the caller.
+  in Storage, be PRIVATE with purpose INTERNAL_DOCUMENT, and be owned by the caller.
+  Use USER_SHARED_FILE_ID. To upload and attach in one step, use request 53 instead.
 
-  A file that is already attached elsewhere returns 409 PROGRAM_FILE_ALREADY_ASSIGNED.
+  An ATHLETE_PROGRAM cannot be shared. It returns 409 PROGRAM_FILE_ALREADY_ASSIGNED.
 
   Saved success example (HTTP 200):
   ```json

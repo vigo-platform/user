@@ -1,0 +1,32 @@
+meta {
+  name: Admin dashboard
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{base_url}}/api/v1/admin/dashboard
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Admin dashboard", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    for (const count of Object.values(data.statistics)) expect(count).to.be.a("number").and.at.least(0);
+    expect(data.statistics).to.have.all.keys("totalUsers","totalAthletes","totalCoaches","suspendedUsers","activeSubscriptions","activePlans","newUsersLast7Days");
+    expect(data.actionRequired).to.have.all.keys("pendingCoachApplications","pendingCoachProfiles");
+    expect(data).not.to.have.property("recentActivity");
+  });
+}
+
+docs {
+  ADMIN. Aggregate statistics only. Windows use a rolling seven days. 401 or 403 on denied access.
+}

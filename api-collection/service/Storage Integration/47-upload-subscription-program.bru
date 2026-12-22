@@ -14,13 +14,32 @@ auth:bearer {
   token: {{process.env.USER_BEARER_TOKEN}}
 }
 
+headers {
+  X-Program-Service: {{program_service}}
+}
+
 body:multipart-form {
   file: @file({{program_file_path}})
 }
 
+script:pre-request {
+  const id = String(bru.interpolate("{{subscription_id}}"));
+  if (!id || bru.getVar("program_target") !== id) throw new Error("Run 57 for this eligible subscription first.");
+  const required = JSON.parse(bru.getVar("program_required"));
+  const service = bru.interpolate("{{program_service}}");
+  if (!required.includes(service)) throw new Error("Select one of " + required.join(", "));
+  bru.setVar("program_file_id", "");
+  bru.setVar("program_files", "[]");
+}
+
 script:post-response {
   if (res.getStatus() === 201) {
-    bru.setVar("file_id", res.getBody().data.file_id);
+    const file = res.getBody().data;
+    const key = "draft_" + bru.getVar("program_target") + "_" + bru.getVar("program_revision") + "_";
+    bru.setVar("program_file_id", file.file_id);
+    bru.setVar(key + file.service, file.file_id);
+    const files = JSON.parse(bru.getVar("program_required")).map(service => ({service, file_id: bru.getVar(key + service)}));
+    bru.setVar("program_files", JSON.stringify(files));
   }
 }
 
@@ -36,29 +55,8 @@ tests {
 }
 
 docs {
-  COACH only, for a subscription that belongs to the caller. The file is stored
-  as PRIVATE with purpose ATHLETE_PROGRAM; the response carries no public URL.
-
-  The returned `file_id` is stored in the `file_id` variable for request 48.
-
-  The endpoint reads the multipart body itself, with a 20 MiB file limit and a
-  21 MiB request limit. A full server returns 429 PROGRAM_UPLOAD_BUSY.
-
-  Saved success example (HTTP 201):
-  ```json
-  {
-    "success": true,
-    "code": "SUCCESS",
-    "message": "Operation successful",
-    "messageFa": "عملیات موفق بود",
-    "data": {
-      "file_id": "7d1c0b1e-0000-4000-8000-000000000001"
-    },
-    "timestamp": "2026-12-12T10:00:00Z"
-  }
-  ```
-
-  Errors: 400 malformed multipart or invalid file, 401 missing token,
-  403 not the subscription owner, 404 unknown subscription, 413 too large,
-  415 unsupported extension, 429 upload capacity full, 503 Storage unreachable.
+  COACH. Upload one private draft at a time, max 20 MiB. Select X-Program-Service
+  in folder variables and choose a different file for each required service.
+  The response includes file_id and service. 400 invalid service, 409 assessment required,
+  413 too large, 415 unsupported, 429 upload capacity full, 503 Storage unreachable.
 }

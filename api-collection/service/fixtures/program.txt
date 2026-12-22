@@ -1,0 +1,3 @@
+Synthetic training program | Week 1
+Monday: session A
+Thursday: session B

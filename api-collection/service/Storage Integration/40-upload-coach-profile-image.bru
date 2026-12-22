@@ -15,7 +15,7 @@ auth:bearer {
 }
 
 body:multipart-form {
-  file: @file(/Users/taha/Desktop/ChatGPT Image Nov 21, 2026, 11_12_12 AM.png) @contentType(image/png)
+  file: @file({{profile_image_path}}) @contentType(image/png)
 }
 
 script:post-response {

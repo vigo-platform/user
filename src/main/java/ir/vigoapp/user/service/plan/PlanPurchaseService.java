@@ -1,6 +1,7 @@
 package ir.vigoapp.user.service.plan;
 
 import ir.vigoapp.user.dto.Views;
+import ir.vigoapp.user.dto.plan.SubscriptionProgram.DeliveryStatus;
 import ir.vigoapp.user.dto.plan.PlanPurchases.Purchase;
 import ir.vigoapp.user.dto.plan.PlanPurchases.Subscription;
 import ir.vigoapp.user.repository.PlanSubscriptionRepository;
@@ -43,6 +44,10 @@ public class PlanPurchaseService {
                 row -> new Subscription(row.getSubscriptionId(), row.getOrderId(), row.getPlanId(), row.getCoachId(),
                         row.getPlanTitle(), row.getAmount(), row.getCurrency(), row.getDurationDays(),
                         !active && row.getStatus() == ACTIVE ? EXPIRED : row.getStatus(), row.getPlanArchived(),
-                        row.getStartsAt(), row.getEndsAt(), row.getCreatedAt()));
+                        row.getStartsAt(), row.getEndsAt(), row.getCreatedAt(), row.getAssessmentStatus(),
+                        row.getProgramRevision() == null ? DeliveryStatus.WAITING_FOR_PROGRAM : DeliveryStatus.DELIVERED,
+                        row.getProgramRevision() == null ? 0 : row.getProgramRevision(), row.getProgramAssignedAt(),
+                        active && row.getSharedFileAvailable(), row.getSource(), ProgramProgress.workflow(row, now),
+                        ProgramProgress.required(row.getRequiredServices()), ProgramProgress.codes(row.getPublishedServices())));
     }
 }

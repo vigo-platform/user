@@ -40,6 +40,7 @@ import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Instant;
@@ -93,7 +94,7 @@ class PlanPurchaseFlowTest {
 
     @BeforeEach
     void setUp() {
-        db.update("delete from athlete_invitations; delete from coach_athletes; delete from plan_purchases; delete from plan_subscriptions; delete from coach_plans; delete from coach_profiles; delete from users");
+        db.update("delete from athlete_invitations; delete from plan_purchases; delete from plan_subscriptions; delete from coach_athletes; delete from coach_plans; delete from coach_profiles; delete from users");
         db.update("""
                 insert into users (id, email, password_hash, display_name, role, status, credentials_changed_at, created_at, updated_at)
                 values (1, 'athlete@example.test', 'hash', 'Athlete', 'ATHLETE', 'ACTIVE', now(), now(), now()),
@@ -122,6 +123,10 @@ class PlanPurchaseFlowTest {
         store = new PlanPurchaseStore(repositories.getRepository(PlanPurchaseRepository.class), subscriptions,
                 repositories.getRepository(CoachPlanRepository.class), repositories.getRepository(UserRepository.class),
                 roster);
+        store.setAssessmentEnabled("true");
+        includeWorkout(PLAN);
+        includeWorkout(11);
+        includeWorkout(SECOND_COACH_PLAN);
         orders = mock(OrderClient.class);
         purchases = transactional(new PlanPurchaseService(transactional(store), orders, subscriptions));
         assessments = transactional(new SubscriptionAssessmentService(db, JsonMapper.builder().build()));
@@ -149,7 +154,7 @@ class PlanPurchaseFlowTest {
         assertThat(purchases.purchase(ATHLETE, PLAN, key)).isEqualTo(result);
         verify(orders, times(2)).create(any());
         assertThat(db.queryForObject("select count(*) from plan_subscriptions", Long.class)).isZero();
-        assertThat(db.queryForObject("select count(*) from plan_purchase_assessment_scopes", Long.class)).isZero();
+        assertThat(db.queryForObject("select count(*) from plan_purchase_assessment_scopes", Long.class)).isEqualTo(1);
 
         var settledAt = Instant.now().minusSeconds(10).truncatedTo(ChronoUnit.SECONDS);
         assertThatThrownBy(() -> purchases.activate(reference.get(), 9002, settledAt))
@@ -226,13 +231,10 @@ class PlanPurchaseFlowTest {
     }
 
     @Test
-    void athleteWithAnActiveCoachCannotBuyFromAnotherCoach() {
+    void athleteWithAnActiveCoachCanBuyFromAnotherCoach() {
         activeSubscription(ATHLETE, 3);
-        assertThatThrownBy(() -> purchases.purchase(ATHLETE, SECOND_COACH_PLAN, UUID.randomUUID()))
-                .isInstanceOfSatisfying(ApiException.class,
-                        error -> assertThat(error.code).isEqualTo("ATHLETE_HAS_ACTIVE_COACH"));
-        verify(orders, never()).create(any());
-        assertThat(db.queryForObject("select count(*) from plan_purchases", Long.class)).isZero();
+        when(orders.create(any())).thenReturn(9102L);
+        assertThat(purchases.purchase(ATHLETE, SECOND_COACH_PLAN, UUID.randomUUID()).orderId()).isEqualTo(9102);
     }
 
     @Test
@@ -243,9 +245,7 @@ class PlanPurchaseFlowTest {
     }
 
     @Test
-    void settlementCannotActivateASecondCoachEvenWhenBothPurchasesWereCreatedEarlier() {
-        // Both purchases pass the purchase-time guard because neither is active yet;
-        // only the settlement path can still enforce the rule.
+    void independentCoachesCanBothSettleAndReplay() {
         when(orders.create(any())).thenReturn(9101L, 9102L);
         var first = purchases.purchase(ATHLETE, PLAN, UUID.randomUUID());
         var second = purchases.purchase(ATHLETE, SECOND_COACH_PLAN, UUID.randomUUID());
@@ -254,16 +254,10 @@ class PlanPurchaseFlowTest {
 
         var settledAt = Instant.now().minusSeconds(5).truncatedTo(ChronoUnit.SECONDS);
         purchases.activate(referenceOf(ATHLETE, PLAN), 9101L, settledAt);
-        assertThatThrownBy(() -> purchases.activate(referenceOf(ATHLETE, SECOND_COACH_PLAN), 9102L, settledAt))
-                .isInstanceOfSatisfying(ApiException.class,
-                        error -> assertThat(error.code).isEqualTo("ATHLETE_HAS_ACTIVE_COACH"));
-
-        assertThat(db.queryForObject(
-                "select count(*) from plan_subscriptions where athlete_id = ? and status = 'ACTIVE'",
-                Long.class, ATHLETE)).isEqualTo(1);
-        assertThat(db.queryForObject(
-                "select count(*) from plan_subscriptions where athlete_id = ? and coach_id = ? and status = 'PENDING_PAYMENT'",
-                Long.class, ATHLETE, SECOND_COACH)).isZero();
+        purchases.activate(referenceOf(ATHLETE, SECOND_COACH_PLAN), 9102L, settledAt);
+        purchases.activate(referenceOf(ATHLETE, SECOND_COACH_PLAN), 9102L, settledAt);
+        assertThat(purchases.list(ATHLETE, true, 0, 20).content())
+                .extracting(row -> row.coachId()).containsExactlyInAnyOrder(3L, SECOND_COACH);
     }
 
     private void activeSubscription(long athleteId, long coachId) {
@@ -336,12 +330,26 @@ class PlanPurchaseFlowTest {
     }
 
     @Test
+    void newCheckoutNeverCreatesAnOrderWithoutAssessment() {
+        var key = UUID.randomUUID();
+        store.setAssessmentEnabled("false");
+        assertThatThrownBy(() -> purchases.purchase(ATHLETE, PLAN, key))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code).isEqualTo("ASSESSMENT_DISABLED"));
+        store.setAssessmentEnabled("true");
+        db.update("delete from coach_plan_includes where plan_id = ?", PLAN);
+        assertThatThrownBy(() -> purchases.purchase(ATHLETE, PLAN, key))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code).isEqualTo("ASSESSMENT_SCOPE_UNAVAILABLE"));
+        assertThat(db.queryForObject("select count(*) from plan_purchases", Long.class)).isZero();
+        verifyNoInteractions(orders);
+    }
+
+    @Test
     void assessmentNeverCreatesASnapshotForAPreviousPurchase() {
         when(orders.create(any())).thenReturn(9910L);
         var key = UUID.randomUUID();
         purchases.purchase(ATHLETE, PLAN, key);
-        includeWorkout(PLAN);
-        store.setAssessmentEnabled("true");
+        // Simulate a checkout from the old version that did not capture a scope.
+        db.update("delete from plan_purchase_assessment_scopes");
         purchases.purchase(ATHLETE, PLAN, key);
         purchases.activate(referenceOf(ATHLETE, PLAN), 9910L, Instant.now().minusSeconds(5));
         long id = subscriptionId(ATHLETE, PLAN);
@@ -391,8 +399,43 @@ class PlanPurchaseFlowTest {
         }
     }
 
+    @Test
+    void verifiedSignupAttachesTheOriginalTermAndItsAssessmentWithoutAnOrder() {
+        includeWorkout(PLAN);
+        String email = "athlete@example.test";
+        db.update("""
+                insert into coach_athletes (coach_id, first_name, last_name, email, source, created_at, updated_at)
+                values (3,'Test','Athlete',?,'COACH_ADDED',now(),now()), (4,'Another','Entry',?,'COACH_ADDED',now(),now())
+                """, email, email);
+        long term = db.queryForObject("""
+                insert into plan_subscriptions (coach_id, plan_id, roster_athlete_id, assignment_key, assignment_fingerprint,
+                     assessment_required, status, starts_at, ends_at, created_at, updated_at)
+                select 3, 10, id, ?, 'sample', true, 'ACTIVE', now(), now()+interval '30 days', now(), now()
+                from coach_athletes where coach_id=3 returning id
+                """, Long.class, UUID.randomUUID());
+        var emf = entityManagerFactory.getObject();
+        var factory = new JpaRepositoryFactory(SharedEntityManagerCreator.createSharedEntityManager(emf));
+        var users = factory.getRepository(UserRepository.class);
+        new TransactionTemplate(new JpaTransactionManager(emf)).executeWithoutResult(tx -> {
+            assertThat(factory.getRepository(PlanPurchaseRepository.class).saveManualAssessmentScope(term)).isOne();
+            assertThat(users.linkAssignedAthlete(email, ATHLETE)).isZero();
+            db.update("update coach_athletes set archived_at=now() where coach_id=4");
+            assertThat(users.linkAssignedAthlete(email, ATHLETE)).isOne();
+            assertThat(users.linkAssignedAthlete(email, ATHLETE)).isZero();
+        });
+        assertThat(assessments.athlete(ATHLETE, term).status()).isEqualTo("NOT_STARTED");
+        assertThat(purchases.list(ATHLETE, true, 0, 20).content()).singleElement().satisfies(row -> {
+            assertThat(row.subscriptionId()).isEqualTo(term);
+            assertThat(row.orderId()).isNull();
+            assertThat(row.source()).isEqualTo("COACH_ASSIGNED");
+            assertThat(row.workflowStatus()).isEqualTo("WAITING_FOR_ASSESSMENT");
+            assertThat(row.requiredServices()).containsExactly("WORKOUT");
+        });
+        verifyNoInteractions(orders);
+    }
+
     private void includeWorkout(long plan) {
-        db.update("insert into coach_plan_includes(plan_id,include_id) select ?,id from plan_include_catalog where code='WORKOUT'", plan);
+        db.update("insert into coach_plan_includes(plan_id,include_id) select ?,id from plan_include_catalog where code='WORKOUT' on conflict do nothing", plan);
     }
 
     private long subscriptionId(long athlete, long plan) {

@@ -51,12 +51,23 @@ class PlanPurchaseStore {
         if (existing.isPresent()) {
             var purchase = existing.get();
             if (purchase.getPlanId() != planId) throw ApiException.conflict("PURCHASE_KEY_REUSED");
+            // Returning an existing Order ID is always safe. Retrying an unbound
+            // reference can create a new payable order, so require a valid scope.
+            if (purchase.getOrderId() == null) {
+                requireAssessmentEnabled();
+                if (!purchases.hasSupportedAssessmentScope(purchase.getId())) {
+                    throw ApiException.conflict("ASSESSMENT_SCOPE_UNAVAILABLE");
+                }
+            }
             return purchase;
         }
 
+        // The website requires an assessment. Do not start a payable order that
+        // would create a subscription the athlete cannot complete or receive.
+        requireAssessmentEnabled();
         var plan = plans.lockForPurchase(planId).orElseThrow(ApiException::notFound);
         var coach = plan.getCoach();
-        if (coach.getStatus() != CoachStatus.APPROVED || coach.getUser().getRole() != Role.COACH
+        if (plan.isPrivateOnly() || coach.getStatus() != CoachStatus.APPROVED || coach.getUser().getRole() != Role.COACH
                 || coach.getUser().getStatus() != AccountStatus.ACTIVE) {
             throw ApiException.notFound();
         }
@@ -66,12 +77,6 @@ class PlanPurchaseStore {
         if (subscriptions.hasActiveSubscription(planId, athleteId, ACTIVE, now)) {
             throw ApiException.conflict("PLAN_PURCHASE_ALREADY_OPEN");
         }
-        // Single active coach: a live subscription with another coach blocks a new one.
-        // The athlete row is already locked above, so concurrent purchases serialize here.
-        if (subscriptions.hasActiveSubscriptionWithAnotherCoach(athleteId, plan.getCoachId(), ACTIVE, now)) {
-            throw ApiException.conflict("ATHLETE_HAS_ACTIVE_COACH");
-        }
-
         var purchase = new PlanPurchase();
         purchase.setPlanId(planId);
         purchase.setCoachId(plan.getCoachId());
@@ -82,10 +87,17 @@ class PlanPurchaseStore {
         purchase.setQuoteCurrency(plan.getCurrency());
         purchase.setQuoteDurationDays(plan.getDurationDays());
         var saved = purchases.save(purchase);
-        if (assessmentEnabled && purchases.saveAssessmentScope(saved.getId()) != 1) {
+        if (purchases.saveAssessmentScope(saved.getId()) != 1) {
             throw ApiException.conflict("ASSESSMENT_SCOPE_UNAVAILABLE");
         }
         return saved;
+    }
+
+    private void requireAssessmentEnabled() {
+        if (!assessmentEnabled) {
+            throw new ApiException(409, "ASSESSMENT_DISABLED", "Assessment is disabled",
+                    "امکان ثبت فرم ارزیابی در این محیط فعال نیست");
+        }
     }
 
     @Transactional
@@ -95,9 +107,6 @@ class PlanPurchaseStore {
 
     @Transactional
     public void activate(long purchaseReference, long orderId, Instant settledAt) {
-        // Two purchases may both pass the purchase-time guard before either settles.
-        // Lock the athlete row first so settlements for one athlete serialize, then
-        // re-check the single-active-coach rule inside that lock.
         var athleteId = purchases.findAthleteId(purchaseReference).orElseThrow(ApiException::notFound);
         var account = users.lock(athleteId).orElseThrow(ApiException::notFound);
 
@@ -107,11 +116,9 @@ class PlanPurchaseStore {
                 : subscriptions.findById(purchase.getSubscriptionId()).orElseThrow(ApiException::notFound);
         if (subscription.getStatus() == CANCELLED) throw ApiException.conflict("ORDER_SUBSCRIPTION_CANCELLED");
         if (subscription.getStatus() != PENDING_PAYMENT) return;
-        if (subscriptions.hasActiveSubscriptionWithAnotherCoach(purchase.getAthleteId(), purchase.getCoachId(),
-                ACTIVE, Instant.now())) {
-            throw ApiException.conflict("ATHLETE_HAS_ACTIVE_COACH");
-        }
-
+        // The plan PATCH checks for subscriptions under a write lock.
+        // Serialize the first settlement against that check just like manual assignment.
+        plans.lockForPurchase(purchase.getPlanId()).orElseThrow(ApiException::notFound);
         subscription.setPlanId(purchase.getPlanId());
         subscription.setCoachId(purchase.getCoachId());
         subscription.setAthleteId(purchase.getAthleteId());

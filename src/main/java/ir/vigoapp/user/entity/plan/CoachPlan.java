@@ -75,6 +75,9 @@ public class CoachPlan {
     @Column(name = "is_archived", nullable = false)
     private boolean archived;
 
+    @Column(name = "private_only", nullable = false, updatable = false)
+    private boolean privateOnly;
+
     @Column(name = "is_recommended", nullable = false)
     private boolean recommended;
 

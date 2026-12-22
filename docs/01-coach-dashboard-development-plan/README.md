@@ -102,7 +102,7 @@ One coach owns many rows. A row links to zero or one user and has many historica
 
 **Auth integration.** Use `users-grpc-contract:3.2.0` unchanged. For direct acceptance, keep the Auth proof bound to the session and generation. Invite-only account creation joins the acceptance transaction and defers cleanup until the selected invitation has been accepted. Store a digest of the completion key and the result in the same commit. A retry can recover a lost response without creating another account.
 
-**Purchases.** In `PlanPurchaseStore.activate`, after settlement validation, upsert by coach and account, then matching unlinked verified email. Preserve the row and its source. Use `PURCHASE` for new rows, restore on a fresh paid term and revoke obsolete invitations with `PURCHASE_LINKED`. Keep `ATHLETE_HAS_ACTIVE_COACH` at preparation and settlement. Checkout and callback replays create nothing.
+**Purchases.** In `PlanPurchaseStore.activate`, after settlement validation, upsert by coach and account, then matching unlinked verified email. Preserve the row and its source. Use `PURCHASE` for new rows, restore on a fresh paid term and revoke obsolete invitations with `PURCHASE_LINKED`. Treat other coaches’ subscriptions independently. Checkout and callback replays create nothing.
 
 ## 5. Delivery order
 
@@ -112,7 +112,7 @@ One coach owns many rows. A row links to zero or one user and has many historica
 | 2 · Mail | V23–V24, create with invite, outbox, Notification handler, histories, resend and revoke. | Queue atomically; an old code cannot reactivate a replaced invite. Notification handles email retries; receipts are deferred. |
 | 3 · Signup | Revoke pending athlete invitations on successful email signup; never auto-link. Add the dashboard refresh. | Ordinary signup revokes A and B, leaving both rows unlinked. Concurrent creation leaves no duplicate. |
 | 4 · Acceptance | Add private Auth challenge and password-proof operations. User verifies a short-lived Auth proof, reuses account creation inside the final transaction and saves the result for retries. | Only the session changes at OTP. Test the direct A/B/C case, wrong password, archive, parallel completions and lost responses. |
-| 5 · Settlement and release | Integrate settlement, reconcile historical pairs again, update Bruno and enable writes after end-to-end checks. | Replayed payments preserve the row. Another coach’s live subscription still blocks purchase. |
+| 5 · Settlement and release | Integrate settlement, reconcile historical pairs again, update Bruno and enable writes after end-to-end checks. | Replayed payments preserve the row. Another coach’s live subscription allows an independent purchase. |
 
 Follow `ir.vigoapp.user` with `athlete` subpackages in `api`, `dto`, `service`, `repository`, `entity` and `domain`. Use `Envelope<T>` and `Errors`. Extend `CredentialServiceTest`, `JwtSecurityTest`, `PersistenceKafkaIT` and `PlanPurchaseFlowTest`. Exercise all routes through the Gateway in `api-collection/service`.
 

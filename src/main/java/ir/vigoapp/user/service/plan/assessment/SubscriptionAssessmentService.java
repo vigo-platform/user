@@ -81,7 +81,9 @@ public class SubscriptionAssessmentService {
               FROM plan_subscriptions s
               LEFT JOIN plan_purchases p ON p.subscription_id = s.id AND p.order_id = s.order_id
                   AND p.athlete_id = s.athlete_id AND p.coach_id = s.coach_id AND p.plan_id = s.plan_id
-              LEFT JOIN plan_purchase_assessment_scopes scope ON scope.purchase_id = p.id
+              LEFT JOIN plan_purchase_assessment_scopes scope ON
+                   (scope.purchase_id = p.id AND s.roster_athlete_id IS NULL)
+                   OR (scope.subscription_id = s.id AND s.roster_athlete_id IS NOT NULL AND s.assessment_required)
               LEFT JOIN subscription_assessments a ON a.subscription_id = s.id
              WHERE s.id = ?
             """;

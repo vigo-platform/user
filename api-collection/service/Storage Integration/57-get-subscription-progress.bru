@@ -1,0 +1,44 @@
+meta {
+  name: 57 Get subscription progress
+  type: http
+  seq: 18
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:post-response {
+  bru.setVar("program_revision", "");
+  bru.setVar("program_target", "");
+  bru.setVar("program_required", "[]");
+  bru.setVar("program_files", "[]");
+  if (res.getStatus() === 200) {
+    const id = String(bru.interpolate("{{subscription_id}}"));
+    const row = res.getBody().data;
+    if (row && String(row.subscription_id) === id && row.can_send_program) {
+      bru.setVar("program_target", id);
+      bru.setVar("program_revision", String(row.program_revision));
+      bru.setVar("program_required", JSON.stringify(row.required_services));
+    }
+  }
+}
+
+tests {
+  test("Get subscription progress", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { data } = res.getBody();
+    expect(data.required_services).to.be.an("array");
+    expect(data.can_publish).to.be.a("boolean");
+  });
+}
+
+docs {
+  COACH. Read the current workflow and revision for the selected subscription before uploading.
+}

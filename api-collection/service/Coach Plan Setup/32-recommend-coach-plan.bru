@@ -1,0 +1,28 @@
+meta {
+  name: Recommend coach plan
+  type: http
+  seq: 8
+}
+
+put {
+  url: {{base_url}}/api/v1/coaches/me/plans/{{created_coach_plan_id}}/recommendation
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Recommend coach plan", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data).to.equal(null);
+  });
+}
+
+docs {
+  COACH. Use a public plan created in 22. Replaces the previous recommendation. 409 PRIVATE_PLAN, PLAN_ARCHIVED or PLAN_INACTIVE.
+}

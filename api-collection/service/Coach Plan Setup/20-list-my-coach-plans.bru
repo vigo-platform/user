@@ -21,6 +21,8 @@ tests {
     expect(success).to.equal(true);
     expect(data).to.be.an("array");
     for (const plan of data) {
+      expect(plan.private_only).to.be.a("boolean");
+      expect(plan.structure_locked).to.be.a("boolean");
       expect(plan.id).to.be.a("number");
       expect(plan.is_active).to.be.a("boolean");
       expect(plan.is_archived).to.be.a("boolean");

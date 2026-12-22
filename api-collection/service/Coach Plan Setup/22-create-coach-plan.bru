@@ -20,6 +20,7 @@ body:json {
     "summary": "سه جلسه تمرین قدرتی در هفته",
     "description": "برنامه ۳۰ روزه برای تمرین در باشگاه.",
     "price": 120000,
+    "privateOnly": false,
     "durationDays": 30,
     "firstDeliveryDays": 1,
     "includes": ["WORKOUT"],
@@ -61,6 +62,7 @@ tests {
 docs {
   Set USER_BEARER_TOKEN to an approved COACH access token.
   Run Get coach plan form options first to populate the field IDs from the selected environment.
+  Use privateOnly=true to hide this template from public checkout and assign it through 55.
   This body answers all four seeded general fields and selects WORKOUT with no optional features.
   Send price on creation. The API sets compareAtPrice to the same amount.
   The response saves the new plan ID for Update coach plan.

@@ -10,6 +10,7 @@ import tools.jackson.databind.annotation.JsonNaming;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 import static ir.vigoapp.user.dto.plan.PublicCoachPlan.rialAmount;
 
@@ -19,7 +20,7 @@ public final class OwnedCoachPlan {
     @JsonNaming(SnakeCaseStrategy.class)
     public record Summary(long id, String title, String summary, long price, Long compareAtPrice,
                           String currency, int durationDays, boolean isRecommended, int displayOrder,
-                          List<Label> features, boolean isActive, boolean isArchived) {
+                          List<Label> features, boolean isActive, boolean isArchived, boolean privateOnly, boolean structureLocked) {
         @JsonProperty("price_rial")
         public Long priceRial() { return rialAmount(currency, price); }
 
@@ -32,7 +33,8 @@ public final class OwnedCoachPlan {
                          long price, Long compareAtPrice, String currency, int durationDays,
                          Integer firstDeliveryDays, boolean isRecommended, int displayOrder,
                          List<Label> includes, List<Feature> features, List<Field> generalFields,
-                         boolean isActive, boolean isArchived, PlanStatus status, Instant createdAt, Instant updatedAt) {
+                         boolean isActive, boolean isArchived, PlanStatus status, Instant createdAt, Instant updatedAt,
+                         UUID sharedFileId, boolean privateOnly, boolean structureLocked) {
         @JsonProperty("price_rial")
         public Long priceRial() { return rialAmount(currency, price); }
 

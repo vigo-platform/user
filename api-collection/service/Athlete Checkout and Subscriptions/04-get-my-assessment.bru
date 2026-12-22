@@ -1,0 +1,39 @@
+meta {
+  name: Get my assessment
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{base_url}}/api/v1/users/me/subscriptions/{{assessment_subscription_id}}/assessment
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:post-response {
+  bru.setVar("assessment_target", "");
+  if (res.getStatus() === 200) {
+    const view = res.getBody().data;
+    bru.setVar("assessment_target", String(view.subscriptionId));
+    bru.setVar("assessment_version", String(view.formVersion));
+    bru.setVar("assessment_revision", String(view.revision));
+  }
+}
+
+tests {
+  test("Get my assessment", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.revision).to.be.a("number");
+    expect(data.status).to.be.oneOf(["NOT_STARTED","DRAFT","SUBMITTED"]);
+  });
+}
+
+docs {
+  ATHLETE. Set USER_PROGRAM_SUBSCRIPTION_ID to your own test subscription with an assessment. 409 ASSESSMENT_SCOPE_UNAVAILABLE or SUBSCRIPTION_NOT_ACTIVE.
+}

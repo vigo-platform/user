@@ -76,6 +76,10 @@ class AthleteAccess {
         return athletes.findByCoachIdAndId(coach, id).orElseThrow(ApiException::notFound);
     }
 
+    void requireRoster(long coach, long id) {
+        if (!athletes.existsByCoachIdAndId(coach, id)) throw ApiException.notFound();
+    }
+
     static void requireActive(CoachAthlete row) {
         if (row.getArchivedAt() != null) throw ApiException.conflict("ARCHIVED");
     }

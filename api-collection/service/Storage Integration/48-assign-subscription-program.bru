@@ -1,7 +1,7 @@
 meta {
   name: 48 Assign uploaded program to subscription
   type: http
-  seq: 9
+  seq: 11
 }
 
 put {
@@ -16,14 +16,27 @@ auth:bearer {
 
 body:json {
   {
-    "file_id": "{{file_id}}",
-    "expected_revision": 0
+    "files": {{program_files}},
+    "expected_revision": {{program_revision}}
+  }
+}
+
+script:pre-request {
+  const id = String(bru.interpolate("{{subscription_id}}"));
+  if (!id || bru.getVar("program_target") !== id) throw new Error("Run 57 for this eligible subscription first.");
+  const required = JSON.parse(bru.getVar("program_required"));
+  const files = JSON.parse(bru.getVar("program_files") || "[]");
+  if (!required.length || files.length !== required.length ||
+      !required.every(code => files.some(f => f.service === code && f.file_id)) ||
+      new Set(files.map(f => f.file_id)).size !== required.length) {
+    throw new Error("Upload a distinct file for every required service using 47.");
   }
 }
 
 script:post-response {
   if (res.getStatus() === 200) {
-    bru.setVar("program_revision", res.getBody().data.program_revision);
+    bru.setVar("program_revision", String(res.getBody().data.program_revision));
+    bru.setVar("program_files", "[]");
   }
 }
 
@@ -40,32 +53,7 @@ tests {
 }
 
 docs {
-  COACH only, for a subscription that belongs to the caller. Attaches a previously
-  uploaded PRIVATE file to the subscription and marks it delivered.
-
-  `expected_revision` is an optimistic lock: send the revision you saw in
-  request 46 (`program_revision`). A stale value is rejected instead of
-  overwriting a newer delivery.
-
-  Saved success example (HTTP 200):
-  ```json
-  {
-    "success": true,
-    "code": "SUCCESS",
-    "message": "Operation successful",
-    "messageFa": "عملیات موفق بود",
-    "data": {
-      "subscription_id": 301,
-      "file_id": "7d1c0b1e-0000-4000-8000-000000000001",
-      "delivery_status": "DELIVERED",
-      "program_revision": 1,
-      "program_assigned_at": "2026-12-12T10:00:00Z"
-    },
-    "timestamp": "2026-12-12T10:00:00Z"
-  }
-  ```
-
-  Errors: 400 invalid body, 401 missing token, 403 not the subscription owner,
-  404 unknown subscription or file, 409 revision conflict or the file is already
-  attached elsewhere.
+  COACH. Publishes all services in one revision. First attach a shared document using 53.
+  Replaying the identical set is safe. 409 PLAN_FILE_REQUIRED, PROGRAM_DRAFT_REQUIRED,
+  PROGRAM_SERVICE_MISMATCH, PROGRAM_FILES_INCOMPLETE or PROGRAM_REVISION_CONFLICT. Refresh 57 before a replacement.
 }

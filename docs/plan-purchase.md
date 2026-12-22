@@ -62,6 +62,22 @@ scoped to the authenticated athlete and ordered newest first. The default is
 `page=0&size=20`. Sizes 1 through 100 are accepted. Amounts in `IRR` are in
 whole rials. Quote fields may be null for older subscriptions.
 
+Multiple coaches can have independent active subscriptions for one account.
+After settlement, match the returned `orderId` to an active row. Keep the two
+file actions separate on the athlete dashboard.
+
+| Field | Client action |
+| --- | --- |
+| `assessmentStatus` | For REQUIRED, open the existing assessment for this subscription. SUBMITTED allows personal delivery. SCOPE_UNAVAILABLE requires purchase review. NOT_REQUIRED covers manual terms without a form and legacy terms without orders. |
+| `workflowStatus`, `source` | Display the current step. COACH_ASSIGNED terms have a null orderId. SITE_PURCHASE and LEGACY are also supported. |
+| `requiredServices`, `publishedServices` | Show a download action for each published service of a live term. Draft files remain private. |
+| `deliveryStatus`, `programRevision`, `programAssignedAt` | Show the personal download when active and DELIVERED. Request `GET /api/v1/users/me/subscriptions/{subscription_id}/program/download-url?service=WORKOUT` using the selected service code. A waiting subscription has revision zero. |
+| `sharedFileAvailable` | When true, use `GET /api/v1/plans/{plan_id}/file/download-url` with `planId`. This is independent of personal delivery. |
+
+Obtain a fresh signed URL on each click. Keep it out of persisted client state.
+The [delivery guide](../README.md#subscription-program-delivery) describes
+coach operations and the assessment prerequisite.
+
 ## User REST errors
 
 | HTTP status | Condition |
@@ -70,6 +86,8 @@ whole rials. Quote fields may be null for older subscriptions.
 | `401`, `403` | Invalid credentials or missing required athlete role. |
 | `404 NOT_FOUND` | Plan cannot be found. |
 | `409 PURCHASE_KEY_REUSED` | The athlete used the same purchase UUID for another plan. |
+| `409 ASSESSMENT_DISABLED` | New checkout is blocked while APP_ASSESSMENT_ENABLED is disabled. No order is created. |
+| `409 ASSESSMENT_SCOPE_UNAVAILABLE` | Assessment scope capture failed for this plan. |
 | `409 PLAN_PURCHASE_ALREADY_OPEN` | The athlete already has an active subscription to the plan. |
 | `409 PLAN_ARCHIVED`, `409 PLAN_INACTIVE` | The plan is unavailable for new purchases. |
 | `409 ORDER_PRECONDITION`, `409 ORDER_QUOTE_CONFLICT` | Order rejected creation. |
