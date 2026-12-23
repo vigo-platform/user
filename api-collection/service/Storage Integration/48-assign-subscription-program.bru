@@ -26,10 +26,11 @@ script:pre-request {
   if (!id || bru.getVar("program_target") !== id) throw new Error("Run 57 for this eligible subscription first.");
   const required = JSON.parse(bru.getVar("program_required"));
   const files = JSON.parse(bru.getVar("program_files") || "[]");
-  if (!required.length || files.length !== required.length ||
-      !required.every(code => files.some(f => f.service === code && f.file_id)) ||
-      new Set(files.map(f => f.file_id)).size !== required.length) {
-    throw new Error("Upload a distinct file for every required service using 47.");
+  if (!Array.isArray(files) || !files.length ||
+      !files.every(f => required.includes(f.service) && f.file_id) ||
+      new Set(files.map(f => f.service)).size !== files.length ||
+      new Set(files.map(f => f.file_id)).size !== files.length) {
+    throw new Error("Select one or more distinct draft files for valid services using 47 or 50.");
   }
 }
 
@@ -44,16 +45,23 @@ tests {
   test("Expected HTTP status", function () {
     expect(res.getStatus()).to.equal(200);
   });
-  test("Delivery becomes DELIVERED", function () {
+  test("Delivery reflects all currently published required services", function () {
     const body = res.getBody();
     expect(body.success).to.equal(true);
-    expect(body.data.delivery_status).to.equal("DELIVERED");
+    const required = JSON.parse(bru.getVar("program_required"));
+    const published = body.data.files.map(file => file.service);
+    expect(body.data.delivery_status).to.equal(required.every(code => published.includes(code))
+      ? "DELIVERED" : "WAITING_FOR_PROGRAM");
     expect(body.data.program_revision).to.be.a("number");
   });
 }
 
 docs {
-  COACH. Publishes all services in one revision. First attach a shared document using 53.
-  Replaying the identical set is safe. 409 PLAN_FILE_REQUIRED, PROGRAM_DRAFT_REQUIRED,
-  PROGRAM_SERVICE_MISMATCH, PROGRAM_FILES_INCOMPLETE or PROGRAM_REVISION_CONFLICT. Refresh 57 before a replacement.
+  COACH. Publish any nonempty subset of required services, even on the first revision.
+  Unchanged current files remain current; response files is the entire current set.
+  Revision increments once per changed batch. Delivery is DELIVERED only when all
+  required services are published. Shared document is optional for delivery.
+  Retrying the latest identical change with its original expected_revision is safe.
+  409 PROGRAM_DRAFT_REQUIRED, PROGRAM_SERVICE_MISMATCH, PROGRAM_REVISION_CONFLICT.
+  Refresh 57 on conflict; use 47 to upload only services to add or replace.
 }

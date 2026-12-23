@@ -61,7 +61,7 @@ public final class SubscriptionProgram {
 
     public record ServiceFile(@NotBlank @Size(max=64) String service, @JsonProperty("file_id") @NotNull UUID fileId) { }
 
-    /** Published file IDs for the latest delivery, not drafts or historical revisions. */
+    /** Current published file IDs across service revisions, not drafts or superseded files. */
     public record LatestProgram(Summary program, List<ServiceFile> files) { }
 
     public record AssignmentRequest(

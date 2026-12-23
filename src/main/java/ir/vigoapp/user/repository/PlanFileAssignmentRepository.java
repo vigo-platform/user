@@ -11,11 +11,11 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface PlanFileAssignmentRepository extends Repository<PlanFileAssignment, UUID> {
-    @Query("""
-            select f from PlanFileAssignment f where f.subscriptionId = :id
-              and f.revision = (select max(a.revision) from PlanFileAssignment a where a.subscriptionId = :id)
-            order by f.serviceCode
-            """)
+    @Query(value = """
+            select file_id, subscription_id, service_code, revision, assigned_at
+            from subscription_current_program_files where subscription_id = :id
+            order by service_code
+            """, nativeQuery = true)
     java.util.List<PlanFileAssignment> latest(long id);
 
     @Query(value = """

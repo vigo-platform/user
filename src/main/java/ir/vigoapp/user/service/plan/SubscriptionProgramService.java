@@ -35,7 +35,6 @@ import java.util.HashSet;
 import ir.vigoapp.user.dto.plan.SubscriptionProgram.ServiceFile;
 import ir.vigoapp.user.entity.plan.subscription.PlanFileAssignment;
 import ir.vigoapp.user.repository.PlanSubscriptionRepository.CoachSubscription;
-import ir.vigoapp.user.repository.CoachPlanRepository;
 
 import static ir.vigoapp.user.dto.plan.SubscriptionProgram.DeliveryStatus.DELIVERED;
 import static ir.vigoapp.user.dto.plan.SubscriptionProgram.DeliveryStatus.WAITING_FOR_PROGRAM;
@@ -47,7 +46,6 @@ public class SubscriptionProgramService {
     private final PlanSubscriptionRepository subscriptions;
     private final PlanFileAssignmentRepository assignments;
     private final ProgramFileCatalog catalog;
-    private final CoachPlanRepository plans;
     private final StorageClient storage;
     private final ProgramFileStorageEvidence evidence;
 
@@ -74,31 +72,26 @@ public class SubscriptionProgramService {
     }
 
     static Summary summary(CoachSubscription row, Instant now) {
-        boolean delivered = row.getProgramRevision() != null;
+        boolean delivered = row.getDelivered();
         var status = row.getStatus();
         if (status == SubscriptionStatus.ACTIVE && row.getEndsAt() != null && !row.getEndsAt().isAfter(now)) {
             status = SubscriptionStatus.EXPIRED;
         }
         var required = ProgramProgress.required(row.getRequiredServices());
         var drafts = ProgramProgress.codes(row.getDraftServices());
-        var missing = required.stream().filter(code -> !drafts.contains(code)).toList();
+        var published = ProgramProgress.codes(row.getPublishedServices());
+        var missing = required.stream().filter(code -> !drafts.contains(code) && !published.contains(code)).toList();
         boolean eligible = live(status, row.getStartsAt(), row.getEndsAt(), now) && assessmentReady(row.getAssessmentStatus());
-        boolean ready = eligible && missing.isEmpty() && (row.getSharedFileAvailable() || !requiresShared(row));
+        boolean ready = eligible && drafts.stream().anyMatch(required::contains);
         String workflow = ProgramProgress.workflow(row, now);
-        if (!delivered && eligible && !drafts.isEmpty()) {
-            workflow = ready ? "READY_TO_PUBLISH" : missing.isEmpty() ? "WAITING_FOR_PLAN_FILE" : "PROGRAM_DRAFT";
-        }
+        if (!delivered && ready) workflow = "READY_TO_PUBLISH";
         return new Summary(row.getSubscriptionId(), row.getAthleteId(), row.getAthleteDisplayName(),
                 row.getPlanId(), row.getPlanTitle(), status, row.getStartsAt(), row.getEndsAt(),
-                delivered ? DELIVERED : WAITING_FOR_PROGRAM, delivered ? row.getProgramRevision() : 0,
+                delivered ? DELIVERED : WAITING_FOR_PROGRAM, row.getProgramRevision() == null ? 0 : row.getProgramRevision(),
                 row.getProgramAssignedAt(), row.getRosterAthleteId(), row.getAssessmentStatus(), eligible, row.getSource(),
                 row.getAthleteId() != null, workflow, row.getSharedFileAvailable(), required, drafts,
-                delivered && drafts.isEmpty() ? List.of() : missing, ProgramProgress.codes(row.getPublishedServices()),
+                missing, published,
                 ready, row.getAmount(), row.getCurrency(), row.getDurationDays(), row.getCoachNote());
-    }
-
-    private static boolean requiresShared(CoachSubscription row) {
-        return row.getRequiredServices() != null || !"LEGACY".equals(row.getSource());
     }
 
     static String selectService(String requested, List<String> services) {
@@ -123,17 +116,12 @@ public class SubscriptionProgramService {
                     "فهرست فایل‌ها یا شناسهٔ یک فایل را وارد کنید");
         }
         var current = assignments.latest(subscriptionId);
-        int revision = current.isEmpty() ? 0 : current.getFirst().getRevision();
-        if (!current.isEmpty() && replay(current, request)) {
-            return result(subscriptionId, revision, current.getFirst().getAssignedAt(),
-                    current.stream().map(f -> new ServiceFile(f.getServiceCode(), f.getFileId())).toList());
-        }
+        int revision = revision(current);
         requireAssessment(subscriptionId);
-        if (request.expectedRevision() != revision) throw ApiException.conflict("PROGRAM_REVISION_CONFLICT");
         var detail = subscriptions.findCoachDetail(coachId, subscriptionId).orElseThrow(ApiException::notFound);
         var required = ProgramProgress.required(detail.getRequiredServices());
         var bundle = request.files() != null ? request.files()
-                : List.of(new ServiceFile(required.getFirst(), request.fileId()));
+                : List.of(new ServiceFile(selectService(null, required), request.fileId()));
         var services = new HashSet<String>();
         var ids = new HashSet<UUID>();
         for (var item : bundle) {
@@ -143,19 +131,24 @@ public class SubscriptionProgramService {
                         "برای هر خدمت یک فایل مجزا انتخاب کنید");
             }
         }
-        if (!services.containsAll(required)) {
-            throw new ApiException(409, "PROGRAM_FILES_INCOMPLETE", "Upload all required service files",
-                    "فایل همهٔ خدمات این پلن باید قبل از انتشار انتخاب شوند");
+        var currentFiles = current.stream().map(f -> new ServiceFile(f.getServiceCode(), f.getFileId())).toList();
+        var changes = bundle.stream().filter(item -> !currentFiles.contains(item)).toList();
+        if (request.expectedRevision() != revision) {
+            // Only a retry of the latest publication can bypass optimistic locking.
+            // Every file changed in that publication must be present in the retry.
+            if (request.expectedRevision() == revision - 1 && changes.isEmpty()
+                    && current.stream().filter(f -> f.getRevision() == revision).allMatch(f ->
+                    bundle.contains(new ServiceFile(f.getServiceCode(), f.getFileId())))) {
+                return result(subscriptionId, current, required);
+            }
+            throw ApiException.conflict("PROGRAM_REVISION_CONFLICT");
         }
-        if (requiresShared(detail)) {
-            var plan = plans.lockForPurchase(subscription.getPlanId()).orElseThrow(ApiException::notFound);
-            if (plan.getFileId() == null) throw new ApiException(409, "PLAN_FILE_REQUIRED",
-                    "Attach the shared plan document before publishing", "ابتدا سند مشترک پلن را بارگذاری کنید");
-        }
+        if (changes.isEmpty()) return result(subscriptionId, current, required);
 
-        // All bindings share one transaction and one revision. No partial publication is visible.
+        // Lock and validate all changed bindings before publishing the delta atomically.
+        // Existing current files keep their original revision and are never reassigned.
         var managed = new HashSet<UUID>();
-        for (var item : bundle) {
+        for (var item : changes) {
             UUID id = item.fileId();
             if (catalog.isManagedDraft(coachId, subscriptionId, id, item.service())) managed.add(id);
             else if (!ProgramProgress.LEGACY.equals(item.service())) {
@@ -168,24 +161,27 @@ public class SubscriptionProgramService {
         }
         var assignedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
         requireLive(subscription.getStatus(), subscription.getStartsAt(), subscription.getEndsAt(), assignedAt);
-        for (var item : bundle) {
+        for (var item : changes) {
             int changed = managed.contains(item.fileId())
                     ? assignments.publishDraft(item.fileId(), subscriptionId, revision + 1, assignedAt, item.service())
                     : assignments.assignLegacyProgram(item.fileId(), subscriptionId, revision + 1, assignedAt, item.service());
             if (changed != 1) throw ApiException.conflict("PROGRAM_FILE_ALREADY_ASSIGNED");
         }
-        return result(subscriptionId, revision + 1, assignedAt, bundle);
+        return result(subscriptionId, assignments.latest(subscriptionId), required);
     }
 
-    private static boolean replay(List<PlanFileAssignment> current, AssignmentRequest request) {
-        if (request.fileId() != null) return current.size() == 1 && current.getFirst().getFileId().equals(request.fileId());
-        return request.files().size() == current.size() && current.stream().allMatch(f ->
-                request.files().contains(new ServiceFile(f.getServiceCode(), f.getFileId())));
+    private static int revision(List<PlanFileAssignment> files) {
+        return files.stream().mapToInt(PlanFileAssignment::getRevision).max().orElse(0);
     }
 
-    private static Assignment result(long id, int revision, Instant time, List<ServiceFile> files) {
-        return new Assignment(id, files.size() == 1 ? files.getFirst().fileId() : null, DELIVERED, revision, time,
-                files.stream().sorted(java.util.Comparator.comparing(ServiceFile::service)).toList());
+    private static Assignment result(long id, List<PlanFileAssignment> current, List<String> required) {
+        int revision = revision(current);
+        Instant time = current.stream().filter(f -> f.getRevision() == revision).findFirst()
+                .map(PlanFileAssignment::getAssignedAt).orElse(null);
+        var files = current.stream().map(f -> new ServiceFile(f.getServiceCode(), f.getFileId())).toList();
+        boolean delivered = files.stream().map(ServiceFile::service).toList().containsAll(required);
+        return new Assignment(id, files.size() == 1 ? files.getFirst().fileId() : null,
+                delivered ? DELIVERED : WAITING_FOR_PROGRAM, revision, time, files);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -194,7 +190,9 @@ public class SubscriptionProgramService {
                 .orElseThrow(ApiException::notFound);
         requireLive(access.getStatus(), access.getStartsAt(), access.getEndsAt(), Instant.now());
         var files = assignments.latest(subscriptionId);
-        if (files.isEmpty()) throw new ApiException(404, "PROGRAM_NOT_ASSIGNED", "No program has been assigned",
+        if (files.isEmpty() || (service != null && files.stream().noneMatch(f -> service.equals(f.getServiceCode()))
+                && ProgramProgress.required(subscriptions.findRequiredServices(subscriptionId).orElse(null)).contains(service)))
+            throw new ApiException(404, "PROGRAM_NOT_ASSIGNED", "No program has been assigned",
                 "برنامه‌ای اختصاص داده نشده است");
         String code = selectService(service, files.stream().map(PlanFileAssignment::getServiceCode).toList());
         var current = files.stream().filter(f -> code.equals(f.getServiceCode())).findFirst().orElseThrow();
@@ -211,7 +209,7 @@ public class SubscriptionProgramService {
             throw ApiException.conflict("PROGRAM_REVISION_CONFLICT");
         }
         PrivateFileLinks.validate(link, subscription.getEndsAt(), responseReceivedAt.plus(ttl));
-        return new Download(subscriptionId, current.getRevision(), code, link.url(), link.expiresAt());
+        return new Download(subscriptionId, revision(latest), code, link.url(), link.expiresAt());
     }
 
     private FileMetadata requirePrivateProgram(UUID fileId, long coachId) {

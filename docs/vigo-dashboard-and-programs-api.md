@@ -1,6 +1,6 @@
 # Vigo · User Service API Reference
 
-**Frontend integration guide** · API v1 · Flyway V30 · 56 unique routes / 57 Bruno requests  
+**Frontend integration guide** · API v1 · Flyway V31
 **Scope:** coach and athlete dashboards, roster and invitations, plan management, checkout, assessments, shared documents, program delivery, and latest published program.
 
 ## 1. Integration contract
@@ -193,7 +193,7 @@ Authorization: Bearer <coach_access_token>
 
 - `athleteId` is the coach's **roster ID**, not a user account ID. An accountless athlete is supported.
 - Returns the latest successful publication by the authenticated coach (publication time descending; subscription ID descending on ties). Published expired/cancelled terms remain eligible for history; unpublished terms are ignored. Both manual and purchased subscriptions are considered.
-- Returns the normal coach progress summary and **only the published service/file pairs of that revision**. No Storage call, signed link, cloned program, or assessment answers. Read the file catalog (S50) for names/metadata, and S51 for permitted previews.
+- Returns the normal coach progress summary and **all current published service/file pairs (possibly created at different revisions, including partial delivery)**. No Storage call, signed link, cloned program, or assessment answers. Read the file catalog (S50) for names/metadata, and S51 for permitted previews.
 - An owned roster with no published history returns 200 with `data: null`. Unknown/foreign roster → 404 `NOT_FOUND`; invalid role → 403. The response is non-cacheable.
 
 Example success `data` (program fields abbreviated; the actual response uses the full summary contract above):
@@ -261,7 +261,7 @@ Errors: 400 `VALIDATION_FAILED`; 404 `NOT_FOUND` (including coach attempting to 
 | S44 | `PUT /api/v1/coaches/plans/{planId}/file` | COACH; `{file_id}` → attach owned PRIVATE INTERNAL_DOCUMENT |
 | S45 | `GET /api/v1/coaches/plans/{planId}/file/download-url` | Owner COACH, ADMIN or live subscriber; `plan_id,url,expires_at` |
 | S47 | `POST /api/v1/coaches/me/subscriptions/{subscriptionId}/program-files` | COACH; multipart file + X-Program-Service → 201 `file_id,service` |
-| S48 | `PUT /api/v1/coaches/me/subscriptions/{subscriptionId}/program` | COACH; complete file bundle + expected_revision → new revision |
+| S48 | `PUT /api/v1/coaches/me/subscriptions/{subscriptionId}/program` | COACH; nonempty subset of service files + expected_revision → new revision |
 | S49 | `GET /api/v1/users/me/subscriptions/{subscriptionId}/program/download-url` | ATHLETE; query `service` → latest published `subscription_id,program_revision,service,url,expires_at` |
 | S50 | `GET /api/v1/coaches/me/subscriptions/{subscriptionId}/program-files` | COACH; paginated file catalog |
 | S51 | `GET /api/v1/coaches/me/subscriptions/{subscriptionId}/program-files/{fileId}/download-url` | COACH; preview a visible file of live owned subscription |
@@ -271,26 +271,34 @@ Errors: 400 `VALIDATION_FAILED`; 404 `NOT_FOUND` (including coach attempting to 
 
 ### Publish a program
 
-1. Read S57. Use `required_services` to render dynamic upload inputs. Do not hardcode a three-service plan. For legacy/single generic delivery, use returned `PROGRAM` where applicable.
-2. Upload each service as multipart part `file` with `X-Program-Service: WORKOUT` (or actual service code). Services must have distinct files. List drafts with S50; preview with S51; discard with S52.
-3. Attach or upload a shared guide via S44/S53 where required. Refresh S57 and publish when `can_publish=true`.
-4. Send all service/file pairs and the observed `program_revision` as `expected_revision`. Publication is atomic. Replaying the same published set is safe. For a replacement, prepare a full fresh set; old published revisions remain historical.
-5. The athlete downloads only the current published service with S49 during a live term. Request a fresh link each click; no URL before authorization. Omit service only for a single-file response.
+1. Read S57; render uploads from `required_services`. Use `PROGRAM` only for the legacy generic plan. Upload new files via S47 with the appropriate `X-Program-Service` and multipart `file`. Upload creates a private draft, not delivery.
+2. Publish one or more selected drafts via S48. This is allowed from revision 0 onward, even if other required services have no files. The shared plan document is optional for personal delivery.
+3. Send only the service/file pairs being added or replaced and the observed `program_revision` as `expected_revision`. Unlisted services keep their existing current files. Each changed batch is atomic and increments the subscription revision once. An unchanged current file may be included without rewriting it; an all-current request at the observed revision is a no-op. Retrying the immediately preceding successful change with its original expected revision is safe; stale requests that do not match that change return 409 `PROGRAM_REVISION_CONFLICT`.
+4. Refetch S57 and S50 after each publication. Athlete subscriptions expose `publishedServices`; each published service is downloadable even during partial delivery. S49 requires a live owned term and the service code (may omit it when exactly one current file exists). A required but unpublished service returns 404 `PROGRAM_NOT_ASSIGNED`. Use a fresh URL for every click.
+
+First publication (only workout):
 
 ```json
 {
   "expected_revision": 0,
-  "files": [
-    {"service": "WORKOUT", "file_id": "0705d5f1-b707-4272-98ea-2a5210800001"},
-    {"service": "NUTRITION", "file_id": "0705d5f1-b707-4272-98ea-2a5210800002"},
-    {"service": "SUPPLEMENT", "file_id": "0705d5f1-b707-4272-98ea-2a5210800003"}
-  ]
+  "files": [{"service": "WORKOUT", "file_id": "0705d5f1-b707-4272-98ea-2a5210800001"}]
 }
 ```
 
-S48 result includes `subscription_id, file_id` (single file, otherwise null), `delivery_status, program_revision, program_assigned_at, files`. S50 supplies each file's `file_id, file_status, original_filename, content_type, size_bytes, uploaded_at, program_revision, program_assigned_at, service`. Catalog statuses: `DRAFT, CURRENT, SUPERSEDED, DELETING`. Legacy file metadata may be null.
+Add nutrition and supplement together at revision 1, or individually in subsequent requests. After all services are published, replace only nutrition (assuming current revision is 2):
 
-Shared document replacement affects all currently active subscribers; S54 cannot detach a document required by a live, published term. It is not part of the personal file bundle.
+```json
+{
+  "expected_revision": 2,
+  "files": [{"service": "NUTRITION", "file_id": "0705d5f1-b707-4272-98ea-2a5210800004"}]
+}
+```
+
+S48 response includes `subscription_id, file_id` (single current file, otherwise null), `delivery_status, program_revision, program_assigned_at, files`. **`files` is the entire current published set, not just the changed files.** S49 returns the current subscription revision. S50 supplies `file_id, file_status, original_filename, content_type, size_bytes, uploaded_at, program_revision, program_assigned_at, service`; these revision/time fields describe when that particular file was published. `CURRENT` means newest for its service, even when its revision is older than the subscription revision. Only replaced files become `SUPERSEDED`; other statuses are `DRAFT, DELETING`. The ledger retains history. Legacy metadata may be null. Older generic `PROGRAM` files are readable until superseded by a typed publication and do not count as typed services.
+
+The legacy top-level `file_id` input is supported only if there is exactly one required service. Multi-service plans must specify `files` with explicit `service` values. New files must be valid eligible drafts for the same subscription/service (legacy generic behavior is unchanged).
+
+Shared document replacement affects all currently active subscribers; S54 cannot detach a document protected by the existing live-delivery rule. A shared document is not a personal file and is not required for publication or delivery.
 
 ### Upload limits
 
@@ -298,7 +306,7 @@ Use multipart with a single part named `file`. Let the HTTP client configure bou
 
 ## 8. Workflow states and UI
 
-Use `workflow_status` (coach) / `workflowStatus` (athlete). `delivery_status` is independent and records whether a program has ever been delivered. Always use server flags rather than guessing activity from the file count.
+Use `workflow_status` (coach) / `workflowStatus` (athlete). `delivery_status` is independent and records whether every required service currently has a published file. Always use server flags rather than guessing activity from the file count.
 
 | Workflow | UI action |
 | --- | --- |
@@ -307,13 +315,11 @@ Use `workflow_status` (coach) / `workflowStatus` (athlete). `delivery_status` is
 | WAITING_FOR_ASSESSMENT | Athlete submits the required form. |
 | ASSESSMENT_SCOPE_UNAVAILABLE | Escalate missing scope; do not bypass assessment. |
 | WAITING_FOR_PROGRAM | Coach prepares personal files. |
-| PROGRAM_DRAFT | Coach uploads the missing services (coach-only). |
-| WAITING_FOR_PLAN_FILE | Coach attaches the shared guide (coach-only). |
-| READY_TO_PUBLISH | Coach submits full file bundle (coach-only). |
-| DELIVERED | Current published revision available during live term; replacement drafts do not revoke it. |
+| READY_TO_PUBLISH | Coach can publish one or more ready drafts (coach-only). |
+| DELIVERED | All required services have current files; replacement drafts do not revoke delivery. |
 | EXPIRED / CANCELLED | Keep history, deny fresh download links and new publication. |
 
-`assessment_status`: `NOT_REQUIRED, REQUIRED, SUBMITTED, SCOPE_UNAVAILABLE`. `can_send_program` permits upload based on term/assessment; `can_publish` requires all necessary files and shared document. `program_revision=0` means no publication. The athlete sees no draft details.
+`assessment_status`: `NOT_REQUIRED, REQUIRED, SUBMITTED, SCOPE_UNAVAILABLE`. `can_send_program` permits upload based on term/assessment; `can_publish` is true when the subscription is eligible and at least one valid service has a ready draft, even if other service files are missing. `draft_services` lists ready drafts; `published_services` lists current published services; `missing_services` is `required_services - (draft_services ∪ published_services)` (services with neither a draft nor published file). For services still awaiting delivery, compare `required_services` against `published_services`, not `missing_services`. `program_revision=0` means no publication; a positive revision can still be `WAITING_FOR_PROGRAM`. `program_assigned_at` is the time of the latest successful publication. `delivery_status=DELIVERED` only when every required service is published; uploading drafts alone never changes it. Filters `delivered` and dashboard pending/delivered counts follow that rule. The athlete sees no draft details.
 
 ## 9. Error handling quick reference
 
@@ -327,21 +333,21 @@ Use stable `code` values instead of parsing messages. Generic errors apply acros
 | 404 | `NOT_FOUND, PLAN_FILE_MISSING, PROGRAM_NOT_ASSIGNED, STORAGE_NOT_FOUND`; read current state; hide unavailable actions. |
 | 405 | `METHOD_NOT_ALLOWED`; correct method. |
 | 408 / 413 / 415 | `PROGRAM_UPLOAD_BODY_TIMEOUT, FILE_TOO_LARGE, PROGRAM_FILE_TOO_LARGE, UNSUPPORTED_MEDIA_TYPE`; correct file size/type or connection. |
-| 409 | `PROGRAM_FILES_INCOMPLETE, PROGRAM_DRAFT_REQUIRED, PROGRAM_SERVICE_MISMATCH, PROGRAM_FILE_ALREADY_ASSIGNED, PROGRAM_FILE_BEFORE_CUTOVER`; reselect eligible draft files from the correct subscription. |
+| 409 | `PROGRAM_DRAFT_REQUIRED, PROGRAM_SERVICE_MISMATCH, PROGRAM_FILE_ALREADY_ASSIGNED, PROGRAM_FILE_BEFORE_CUTOVER`; reselect eligible draft files from the correct subscription. |
 | 409 | `PROGRAM_REVISION_CONFLICT, PLAN_FILE_CHANGED`; refetch S57/S50 or P21. |
-| 409 | `PLAN_FILE_REQUIRED, PLAN_FILE_IN_USE`; attach or replace shared guide. |
+| 409 | `PLAN_FILE_IN_USE`; replace the protected shared guide. |
 | 409 | `ASSESSMENT_REQUIRED, ASSESSMENT_SCOPE_UNAVAILABLE`; submit form or escalate missing scope. |
 | 409 | `INVALID_STATE, STORAGE_PRECONDITION`; operation conflicts with stored state. |
 | 429 | `PROGRAM_UPLOAD_BUSY, RATE_LIMITED`; wait and retry appropriately. |
 | 500 | `INTERNAL_SERVER_ERROR`; report trace/time, never private content. |
 | 502 / 503 | `ORDER_INVALID_RESPONSE, ORDER_UNAVAILABLE, PROGRAM_UPLOAD_UNAVAILABLE, STORAGE_INVALID_FILE_METADATA, STORAGE_INVALID_LINK, STORAGE_UNAVAILABLE, STORAGE_UNSUPPORTED`; verify current state before retrying; retain idempotency key. |
 
-Example error envelope uses `success:false`, `code:"PROGRAM_FILES_INCOMPLETE"`, `message`, `messageFa`, `data:null`, and timestamp. Plan validation can return field-specific issues in `data`. On an uncertain upload, read S50 or P21 before retrying. On revision conflict, keep the user's changes, read the latest state, then reconcile.
+Example error envelope uses `success:false`, `code:"PROGRAM_DRAFT_REQUIRED"`, `message`, `messageFa`, `data:null`, and timestamp. Plan validation can return field-specific issues in `data`. On an uncertain upload, read S50 or P21 before retrying. On revision conflict, keep the user's changes, read the latest state, then reconcile.
 
 ## 10. Run and verify
 
-- Apply Flyway V28–V30 (file ledger/views, unified coach terms and service revisions, dashboard indexes). No schema change for S60.
+- Apply Flyway V31 on startup to upgrade the delivery and file catalog views and index. No endpoint or payload-shape change. Earlier migrations V28–V30 are unchanged.
 - Enable `APP_ASSESSMENT_ENABLED=true` for new site purchases / manual assessment terms. Enable `PROGRAM_UPLOAD_ENABLED=true` for personal/shared upload. Configure trusted Storage and Order access; use disposable plans and users for destructive tests.
 - Open `api-collection/service` in Bruno. Use its `.env.example`. Set `USER_BEARER_TOKEN` to the required role; `USER_PURCHASE_PLAN_ID, USER_PURCHASE_KEY` for checkout; `USER_ROSTER_ATHLETE_ID, USER_ASSIGNMENT_KEY` for enrollment and S60; `USER_SHARED_PLAN_ID, USER_SHARED_FILE_ID, USER_PROGRAM_SUBSCRIPTION_ID` for delivery. Select each service/file in folder variables. Set explicit discard/detach/cancel IDs before destructive operations.
-- S60 was tested for no history, unlinked athlete, multi-coach isolation, latest revision, expired history and invalid access, with no Storage calls. Dashboard/file/checkout-focused tests and MVC-to-Bruno coverage passed (22 tests). Real PostgreSQL/Docker end-to-end testing remains required in a suitable environment.
+- S60 was tested for no history, unlinked athlete, multi-coach isolation, latest revision, expired history and invalid access, with no Storage calls. Incremental-delivery MVC/H2 tests cover first partial publication, completion, single-service replacement, retries, history, latest files, download access and dashboard filters. Real PostgreSQL/Docker end-to-end testing remains required in a suitable environment.
 

@@ -29,16 +29,14 @@ script:pre-request {
   const service = bru.interpolate("{{program_service}}");
   if (!required.includes(service)) throw new Error("Select one of " + required.join(", "));
   bru.setVar("program_file_id", "");
-  bru.setVar("program_files", "[]");
 }
 
 script:post-response {
   if (res.getStatus() === 201) {
     const file = res.getBody().data;
-    const key = "draft_" + bru.getVar("program_target") + "_" + bru.getVar("program_revision") + "_";
     bru.setVar("program_file_id", file.file_id);
-    bru.setVar(key + file.service, file.file_id);
-    const files = JSON.parse(bru.getVar("program_required")).map(service => ({service, file_id: bru.getVar(key + service)}));
+    const files = JSON.parse(bru.getVar("program_files") || "[]").filter(item => item.service !== file.service);
+    files.push({service: file.service, file_id: file.file_id});
     bru.setVar("program_files", JSON.stringify(files));
   }
 }
@@ -56,7 +54,7 @@ tests {
 
 docs {
   COACH. Upload one private draft at a time, max 20 MiB. Select X-Program-Service
-  in folder variables and choose a different file for each required service.
+  in folder variables and choose a different file for each service you want to publish or replace.
   The response includes file_id and service. 400 invalid service, 409 assessment required,
   413 too large, 415 unsupported, 429 upload capacity full, 503 Storage unreachable.
 }

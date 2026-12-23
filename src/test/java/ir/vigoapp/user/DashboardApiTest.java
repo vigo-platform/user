@@ -105,7 +105,7 @@ class DashboardApiTest {
         mvc.perform(get(ATHLETE).with(user("2").roles("ATHLETE"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.statistics.activeSubscriptions").value(4))
                 .andExpect(jsonPath("$.data.actionRequired.pendingAssessments").value(1))
-                .andExpect(jsonPath("$.data.actionRequired.pendingPrograms").value(1))
+                .andExpect(jsonPath("$.data.actionRequired.pendingPrograms").value(2))
                 .andExpect(jsonPath("$.data.recentActivity.lastFivePrograms.length()").value(2))
                 .andExpect(jsonPath("$.data.recentActivity.lastFivePrograms[0].coachId").value(3))
                 .andExpect(jsonPath("$.data.recentActivity.lastFivePrograms[1].programRevision").value(2))
@@ -139,7 +139,7 @@ class DashboardApiTest {
                   select x,1,20,2,'ACTIVE',dateadd(day,-1,now()),dateadd(day,10,now()),now()
                   from system_range(100,115) n(x);
                 insert into plan_file_assignments(file_id,subscription_id,revision,assigned_at,service_code)
-                  select random_uuid(),x,1,now(),'WORKOUT' from system_range(100,107) n(x);
+                  select random_uuid(),x,1,now(),'PROGRAM' from system_range(100,107) n(x);
                 """);
         mvc.perform(get(COACH).with(user("1").roles("COACH")))
                 .andExpect(jsonPath("$.data.statistics.pendingPrograms").value(10))

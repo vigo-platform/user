@@ -45,7 +45,7 @@ public class PlanPurchaseService {
                         row.getPlanTitle(), row.getAmount(), row.getCurrency(), row.getDurationDays(),
                         !active && row.getStatus() == ACTIVE ? EXPIRED : row.getStatus(), row.getPlanArchived(),
                         row.getStartsAt(), row.getEndsAt(), row.getCreatedAt(), row.getAssessmentStatus(),
-                        row.getProgramRevision() == null ? DeliveryStatus.WAITING_FOR_PROGRAM : DeliveryStatus.DELIVERED,
+                        row.getDelivered() ? DeliveryStatus.DELIVERED : DeliveryStatus.WAITING_FOR_PROGRAM,
                         row.getProgramRevision() == null ? 0 : row.getProgramRevision(), row.getProgramAssignedAt(),
                         active && row.getSharedFileAvailable(), row.getSource(), ProgramProgress.workflow(row, now),
                         ProgramProgress.required(row.getRequiredServices()), ProgramProgress.codes(row.getPublishedServices())));

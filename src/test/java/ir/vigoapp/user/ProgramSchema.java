@@ -7,7 +7,7 @@ import java.time.OffsetDateTime;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** Shared H2 fixture exercising the actual V29 read views. */
+/** Shared H2 fixture exercising the actual V31 read views. */
 public final class ProgramSchema {
     private ProgramSchema() {}
 
@@ -48,7 +48,9 @@ public final class ProgramSchema {
                   correlation_id uuid, checksum_sha256 varchar);
                 alter table subscription_program_uploads alter column state set default 'OPEN';
                 """);
-        String migration = new ClassPathResource("db/migration/V29__coach_assigned_programs.sql").getContentAsString(UTF_8);
-        db.execute(migration.substring(migration.indexOf("CREATE OR REPLACE VIEW")));
+        String previous = new ClassPathResource("db/migration/V29__coach_assigned_programs.sql").getContentAsString(UTF_8);
+        db.execute(previous.substring(previous.indexOf("CREATE OR REPLACE VIEW")));
+        String migration = new ClassPathResource("db/migration/V31__incremental_program_delivery.sql").getContentAsString(UTF_8);
+        db.execute(migration);
     }
 }

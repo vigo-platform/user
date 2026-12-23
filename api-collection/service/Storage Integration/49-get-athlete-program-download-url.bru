@@ -22,7 +22,7 @@ tests {
   test("Expected HTTP status", function () {
     expect(res.getStatus()).to.equal(200);
   });
-  test("Returns a short-lived link for the delivered revision", function () {
+  test("Returns a short-lived link for the current published service", function () {
     const body = res.getBody();
     expect(body.success).to.equal(true);
     expect(body.data.url).to.be.a("string").and.not.empty;
@@ -57,5 +57,5 @@ docs {
   ```
 
   Errors: 401 missing token, 403 inactive subscription, 404 foreign or unknown
-  subscription or no program delivered yet, 409 revision changed, 503 failed signing.
+  subscription or selected service not published yet, 409 revision changed, 503 failed signing.
 }

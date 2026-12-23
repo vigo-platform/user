@@ -20,5 +20,6 @@ public class ProgramStatus {
     @Column(name = "published_services") private String publishedServices;
     private String source;
     private Integer revision;
+    private boolean delivered;
     @Column(name = "assigned_at") private Instant assignedAt;
 }

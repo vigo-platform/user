@@ -90,7 +90,7 @@ public class ProgramFileManagementTest {
                 insert into plan_purchase_assessment_scopes (purchase_id,form_version,services) values (1000,1,'["WORKOUT"]'),(1001,1,'["WORKOUT"]');
                 insert into subscription_assessments values (10,now()),(11,null);
                 """);
-        db.update("insert into plan_file_assignments (file_id,subscription_id,upload_subscription_id,revision,assigned_at) values (?,10,null,1,now()), (?,10,10,2,now())", OLD, CURRENT);
+        db.update("insert into plan_file_assignments (file_id,subscription_id,upload_subscription_id,revision,assigned_at,service_code) values (?,10,null,1,now(),'WORKOUT'), (?,10,10,2,now(),'WORKOUT')", OLD, CURRENT);
         upload(CURRENT, "READY");
     }
 
@@ -486,8 +486,8 @@ public class ProgramFileManagementTest {
     }
 
     @Test
-    void manualTermNeedsNoAccountAndEachServiceIsPublishedTogether() throws Exception {
-        var plan = setupPlan(20, 200);
+    void manualTermSupportsIncrementalDeliveryAndReplacementWithoutSharedFile() throws Exception {
+        setupPlan(20, 200);
         String request = """
                 {"planId":20,"assessmentRequired":false,"idempotencyKey":"%s"}
                 """.formatted(UUID.randomUUID());
@@ -503,45 +503,103 @@ public class ProgramFileManagementTest {
         mvc.perform(post(path + "/program-files").header("X-Program-Service","CHAT_SUPPORT").with(coach))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PROGRAM_SERVICE_INVALID"));
         var workout = staged(id,"WORKOUT");
-        mvc.perform(get(path).with(coach)).andExpect(jsonPath("$.data.workflow_status").value("PROGRAM_DRAFT"))
+        mvc.perform(get(path).with(coach)).andExpect(jsonPath("$.data.workflow_status").value("READY_TO_PUBLISH"))
+                .andExpect(jsonPath("$.data.can_publish").value(true))
                 .andExpect(jsonPath("$.data.missing_services.length()").value(2));
+        // Typed service is required for a multi-service plan.
         mvc.perform(put(path+"/program").with(coach).contentType("application/json")
                         .content("{\"file_id\":\""+workout+"\",\"expected_revision\":0}"))
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PROGRAM_FILES_INCOMPLETE"));
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PROGRAM_SERVICE_REQUIRED"));
+        String first = """
+                {"expected_revision":0,"files":[{"service":"WORKOUT","file_id":"%s"}]}
+                """.formatted(workout);
+        for (int i=0;i<2;i++) {
+            mvc.perform(put(path+"/program").with(coach).contentType("application/json").content(first))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.program_revision").value(1))
+                    .andExpect(jsonPath("$.data.delivery_status").value("WAITING_FOR_PROGRAM"))
+                    .andExpect(jsonPath("$.data.files.length()").value(1));
+        }
+        mvc.perform(get(path).with(coach)).andExpect(jsonPath("$.data.can_publish").value(false))
+                .andExpect(jsonPath("$.data.program_revision").value(1))
+                .andExpect(jsonPath("$.data.published_services[0]").value("WORKOUT"))
+                .andExpect(jsonPath("$.data.missing_services.length()").value(2));
+        mvc.perform(get(ROOT).param("rosterAthleteId","200").param("delivered","false").with(coach))
+                .andExpect(jsonPath("$.data.totalElements").value(1));
+        String read = MINE + "/" + id + "/program/download-url";
+        mvc.perform(get(read).with(user("2").roles("ATHLETE"))).andExpect(status().isNotFound());
+        // Emulate the roster link trigger in H2; partially delivered files are downloadable.
+        db.update("update plan_subscriptions set athlete_id=2 where id=?",id);
+        mvc.perform(get(MINE).with(user("2").roles("ATHLETE")))
+                .andExpect(jsonPath("$.data.content[?(@.subscriptionId == " + id + ")].deliveryStatus",
+                        org.hamcrest.Matchers.contains("WAITING_FOR_PROGRAM")))
+                .andExpect(jsonPath("$.data.content[?(@.subscriptionId == " + id + ")].programRevision",
+                        org.hamcrest.Matchers.contains(1)));
+        when(storage.privateDownloadUrl(eq(workout),any())).thenReturn(new StorageClient.TemporaryLink(
+                "https://example.test/workout", Instant.now().plusSeconds(120).toString()));
+        mvc.perform(get(read).param("service","WORKOUT").with(user("2").roles("ATHLETE")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.url").value("https://example.test/workout"));
+        mvc.perform(get(read).param("service","NUTRITION").with(user("2").roles("ATHLETE")))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PROGRAM_NOT_ASSIGNED"));
         var nutrition = staged(id,"NUTRITION");
         var supplement = staged(id,"SUPPLEMENT");
         String publish = """
-                {"expected_revision":0,"files":[{"service":"WORKOUT","file_id":"%s"},
-                {"service":"NUTRITION","file_id":"%s"},{"service":"SUPPLEMENT","file_id":"%s"}]}
-                """.formatted(workout,nutrition,supplement);
-        mvc.perform(get(path).with(coach)).andExpect(jsonPath("$.data.workflow_status").value("WAITING_FOR_PLAN_FILE"));
-        mvc.perform(put(path+"/program").with(coach).contentType("application/json").content(publish))
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PLAN_FILE_REQUIRED"));
-        plan.setFileId(UUID.randomUUID());
-        db.update("update coach_plans set file_id=? where id=20",plan.getFileId());
-        mvc.perform(get(path).with(coach)).andExpect(jsonPath("$.data.workflow_status").value("READY_TO_PUBLISH"));
+                {"expected_revision":1,"files":[{"service":"NUTRITION","file_id":"%s"},
+                {"service":"SUPPLEMENT","file_id":"%s"}]}
+                """.formatted(nutrition,supplement);
+        mvc.perform(get(path).with(coach)).andExpect(jsonPath("$.data.can_publish").value(true))
+                .andExpect(jsonPath("$.data.missing_services.length()").value(0))
+                .andExpect(jsonPath("$.data.delivery_status").value("WAITING_FOR_PROGRAM"));
         mvc.perform(put(path+"/program").with(coach).contentType("application/json")
-                        .content(publish.replace(nutrition.toString(),workout.toString())))
+                        .content(publish.replace(nutrition.toString(),supplement.toString())))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("DUPLICATE_PROGRAM_FILE"));
         mvc.perform(put(path+"/program").with(coach).contentType("application/json")
-                        .content(publish.replace("NUTRITION","TEMP").replace("WORKOUT","NUTRITION").replace("TEMP","WORKOUT")))
+                        .content(publish.replace("NUTRITION","TEMP").replace("SUPPLEMENT","NUTRITION").replace("TEMP","SUPPLEMENT")))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PROGRAM_SERVICE_MISMATCH"));
         for(int i=0;i<2;i++) {
             mvc.perform(put(path+"/program").with(coach).contentType("application/json").content(publish))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.program_revision").value(1))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.program_revision").value(2))
+                    .andExpect(jsonPath("$.data.delivery_status").value("DELIVERED"))
                     .andExpect(jsonPath("$.data.files.length()").value(3));
         }
+        var replacement = staged(id,"NUTRITION");
+        String replace = """
+                {"expected_revision":2,"files":[{"service":"NUTRITION","file_id":"%s"}]}
+                """.formatted(replacement);
+        mvc.perform(get(path).with(coach)).andExpect(jsonPath("$.data.can_publish").value(true))
+                .andExpect(jsonPath("$.data.delivery_status").value("DELIVERED"));
+        for(int i=0;i<2;i++) {
+            mvc.perform(put(path+"/program").with(coach).contentType("application/json").content(replace))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.program_revision").value(3))
+                    .andExpect(jsonPath("$.data.delivery_status").value("DELIVERED"))
+                    .andExpect(jsonPath("$.data.files[*].file_id",org.hamcrest.Matchers.containsInAnyOrder(
+                            workout.toString(),supplement.toString(),replacement.toString())));
+        }
+        mvc.perform(put(path+"/program").with(coach).contentType("application/json").content(first))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PROGRAM_REVISION_CONFLICT"));
         mvc.perform(get(path).with(coach)).andExpect(jsonPath("$.data.workflow_status").value("DELIVERED"))
+                .andExpect(jsonPath("$.data.can_publish").value(false))
                 .andExpect(jsonPath("$.data.published_services.length()").value(3));
-        String read = MINE + "/" + id + "/program/download-url";
-        mvc.perform(get(read).with(user("2").roles("ATHLETE"))).andExpect(status().isNotFound());
-        // Emulate V29's PostgreSQL roster trigger in this H2 fixture.
-        db.update("update plan_subscriptions set athlete_id=2 where id=?",id);
-        when(storage.privateDownloadUrl(eq(nutrition),any())).thenReturn(new StorageClient.TemporaryLink(
+        mvc.perform(get(ROOT).param("rosterAthleteId","200").param("delivered","true").with(coach))
+                .andExpect(jsonPath("$.data.totalElements").value(1));
+        mvc.perform(get(MINE).with(user("2").roles("ATHLETE")))
+                .andExpect(jsonPath("$.data.content[?(@.subscriptionId == " + id + ")].deliveryStatus",
+                        org.hamcrest.Matchers.contains("DELIVERED")))
+                .andExpect(jsonPath("$.data.content[?(@.subscriptionId == " + id + ")].programRevision",
+                        org.hamcrest.Matchers.contains(3)));
+        mvc.perform(get(path+"/program-files").with(coach))
+                .andExpect(jsonPath("$.data.content[?(@.file_status == 'CURRENT')].file_id",org.hamcrest.Matchers.containsInAnyOrder(
+                        workout.toString(),supplement.toString(),replacement.toString())))
+                .andExpect(jsonPath("$.data.content[?(@.file_status == 'SUPERSEDED')].file_id",org.hamcrest.Matchers.contains(nutrition.toString())));
+        mvc.perform(get("/api/v1/coaches/me/athletes/200/programs/latest").with(coach))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.files.length()").value(3));
+        when(storage.privateDownloadUrl(eq(replacement),any())).thenReturn(new StorageClient.TemporaryLink(
                 "https://example.test/food", Instant.now().plusSeconds(120).toString()));
         mvc.perform(get(read).with(user("2").roles("ATHLETE"))).andExpect(status().isBadRequest());
         mvc.perform(get(read).param("service","NUTRITION").with(user("2").roles("ATHLETE")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.url").value("https://example.test/food"));
+        mvc.perform(get(read).param("service","WORKOUT").with(user("2").roles("ATHLETE")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.program_revision").value(3))
+                .andExpect(jsonPath("$.data.url").value("https://example.test/workout"));
         mvc.perform(patch(path+"/cancel").with(coach)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.workflow_status").value("CANCELLED"));
         mvc.perform(get(read).param("service","NUTRITION").with(user("2").roles("ATHLETE")))

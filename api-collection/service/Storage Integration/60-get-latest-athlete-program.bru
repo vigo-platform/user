@@ -31,7 +31,7 @@ tests {
 
 docs {
   COACH. Set USER_ROSTER_ATHLETE_ID. Uses the latest successful publication by this coach, including expired and cancelled history.
-  Returns 200 with data null if no publication exists, otherwise program summary and current published file IDs.
+  Returns 200 with data null if no publication exists, otherwise program summary and all current published file IDs across service revisions (including a partial publication).
   Does not create a program, prefill assessment answers, or issue signed URLs.
   404 NOT_FOUND for an unknown or foreign roster entry. Use 51 to preview a current file while the term is live.
 }

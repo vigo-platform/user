@@ -23,7 +23,7 @@ final class ProgramProgress {
         if (row.getStatus() != SubscriptionStatus.ACTIVE) return row.getStatus().name();
         if (row.getEndsAt() == null || !row.getEndsAt().isAfter(now)) return "EXPIRED";
         if (row.getStartsAt() == null || row.getStartsAt().isAfter(now)) return "SCHEDULED";
-        if (row.getProgramRevision() != null) return "DELIVERED";
+        if (row.getDelivered()) return "DELIVERED";
         return switch (row.getAssessmentStatus()) {
             case "SCOPE_UNAVAILABLE" -> "ASSESSMENT_SCOPE_UNAVAILABLE";
             case "REQUIRED" -> "WAITING_FOR_ASSESSMENT";

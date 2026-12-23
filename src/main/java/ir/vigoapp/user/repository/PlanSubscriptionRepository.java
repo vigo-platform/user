@@ -27,7 +27,7 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
 
  @Query("""
   select count(s)>0 from PlanSubscription s join ProgramStatus st on st.subscriptionId = s.id
-  where s.planId=:planId and s.status=ACTIVE and s.endsAt>:now and st.revision is not null
+  where s.planId=:planId and s.status=ACTIVE and s.endsAt>:now and st.delivered = true
     and (st.source <> 'LEGACY' or st.requiredServices is not null)
   """)
  boolean needsSharedDocument(long planId, Instant now);
@@ -44,6 +44,7 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
  String PROGRESS = """
     program.assessmentStatus as assessmentStatus, program.source as source,
     program.requiredServices as requiredServices, program.publishedServices as publishedServices,
+    program.delivered as delivered,
     (plan.fileId is not null) as sharedFileAvailable
   """;
  String ATHLETE_FILTER = """
@@ -69,6 +70,7 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
 
  interface Delivery {
   Integer getProgramRevision();
+  boolean getDelivered();
   Instant getProgramAssignedAt();
   String getAssessmentStatus();
   String getSource();
@@ -128,8 +130,8 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
   """;
  String FILTER = """
   where s.coachId = :coachId and (:rosterAthleteId is null or roster.id = :rosterAthleteId)
-    and (:delivered is null or (:delivered = true and program.revision is not null)
-         or (:delivered = false and program.revision is null))
+    and (:delivered is null or (:delivered = true and program.delivered = true)
+         or (:delivered = false and program.delivered = false))
   """;
 
  String COACH_SELECT = """
@@ -144,7 +146,7 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
  // List with a hard limit avoids Page's extra count. The dashboard counts the same actionable set.
  @Query(COACH_SELECT + """
   where s.coachId=:coachId and s.status=ACTIVE and s.startsAt<=:now and s.endsAt>:now
-    and program.revision is null and program.assessmentStatus in ('SUBMITTED','NOT_REQUIRED')
+    and program.delivered = false and program.assessmentStatus in ('SUBMITTED','NOT_REQUIRED')
   order by s.createdAt desc, s.id desc limit 5
   """)
  java.util.List<CoachSubscription> recentPendingPrograms(long coachId, Instant now);

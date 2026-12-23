@@ -27,9 +27,9 @@ public class DashboardRepository {
     private static final String COUNTS = """
             SELECT count(*) AS active_count,
                    count(*) FILTER (WHERE s.ends_at <= :soon) AS expiring,
-                   count(*) FILTER (WHERE p.revision IS NULL AND p.assessment_status = 'REQUIRED') AS assessments,
-                   count(*) FILTER (WHERE p.revision IS NULL AND p.assessment_status IN ('NOT_REQUIRED','SUBMITTED')) AS pending,
-                   count(p.revision) AS delivered
+                   count(*) FILTER (WHERE NOT p.delivered AND p.assessment_status = 'REQUIRED') AS assessments,
+                   count(*) FILTER (WHERE NOT p.delivered AND p.assessment_status IN ('NOT_REQUIRED','SUBMITTED')) AS pending,
+                   count(*) FILTER (WHERE p.delivered) AS delivered
             FROM plan_subscriptions s JOIN subscription_program_status p ON p.subscription_id = s.id
             WHERE
             """ + LIVE;
