@@ -73,6 +73,14 @@ public class CoachPlanManagementController {
         return Envelope.ok(null);
     }
 
+    @DeleteMapping("/{plan_id}/recommendation")
+    public Envelope<?> removeRecommendation(Authentication a, @PathVariable @Positive Long plan_id) {
+        long coachId = id(a);
+        logWriteRequest("remove_recommendation", "DELETE", coachId, plan_id);
+        service.removeRecommendation(coachId, plan_id);
+        return Envelope.ok(null);
+    }
+
     @DeleteMapping("/{plan_id}")
     public Envelope<?> archive(Authentication a, @PathVariable Long plan_id) {
         long coachId = id(a);

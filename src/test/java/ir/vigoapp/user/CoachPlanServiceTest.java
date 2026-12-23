@@ -200,6 +200,49 @@ class CoachPlanServiceTest {
     }
 
     @Test
+    void removingRecommendationChangesOnlyTheOwnedPlan() throws Exception {
+        long recommended = service.create(coachA, plan("Recommended plan", 100000, "WORKOUT")).planId();
+        long ordinary = service.create(coachA, plan("Ordinary plan", 120000, "WORKOUT")).planId();
+        long other = service.create(coachB, plan("Other coach", 130000, "WORKOUT")).planId();
+        service.recommend(coachA, recommended);
+        service.recommend(coachB, other);
+
+        var factory = new JpaRepositoryFactory(em);
+        var repository = factory.getRepository(CoachPlanRepository.class);
+        var publicPlans = new ir.vigoapp.user.service.plan.PublicCoachPlanService(repository, selections,
+                new ir.vigoapp.user.service.plan.CoachPlanContentReader(
+                        factory.getRepository(CoachPlanIncludeRepository.class), selections));
+        var mvc = MockMvcBuilders.standaloneSetup(new CoachPlanManagementController(service),
+                new ir.vigoapp.user.api.plan.PublicCoachPlanController(publicPlans))
+                .setControllerAdvice(new Errors()).build();
+        var coach = new TestingAuthenticationToken(Long.toString(coachA), null, "ROLE_COACH");
+        String path = "/api/v1/coaches/me/plans/{plan_id}/recommendation";
+        String detail = "/api/v1/coaches/{coach_id}/plan/{plan_id}";
+
+        mvc.perform(delete(path, ordinary).principal(coach)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PLAN_NOT_RECOMMENDED"));
+        mvc.perform(delete(path, other).principal(coach)).andExpect(status().isForbidden());
+        mvc.perform(delete(path, Long.MAX_VALUE).principal(coach)).andExpect(status().isNotFound());
+        mvc.perform(get(detail, coachA, recommended)).andExpect(jsonPath("$.data.is_recommended").value(true));
+
+        mvc.perform(delete(path, recommended).principal(coach)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+        mvc.perform(get(detail, coachA, recommended)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.is_recommended").value(false));
+        mvc.perform(get(detail, coachB, other)).andExpect(jsonPath("$.data.is_recommended").value(true));
+        assertThat(publicPlans.summariesForPublicCoach(coachA)).noneMatch(p -> p.isRecommended());
+        mvc.perform(delete(path, recommended).principal(coach)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PLAN_NOT_RECOMMENDED"));
+
+        // A recommendation can also be explicitly removed from an archived plan.
+        service.recommend(coachA, recommended);
+        service.archive(coachA, recommended);
+        mvc.perform(delete(path, recommended).principal(coach)).andExpect(status().isOk());
+        service.unarchive(coachA, recommended);
+        mvc.perform(get(detail, coachA, recommended)).andExpect(jsonPath("$.data.is_recommended").value(false));
+    }
+
+    @Test
     void requiresLevelAndValidatesItsOptions() {
         var generalFields = formOptions().generalFields();
         var level = generalFields.stream().filter(field -> field.code().equals("PLAN_LEVEL"))

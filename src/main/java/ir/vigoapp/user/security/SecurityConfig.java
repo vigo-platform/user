@@ -112,6 +112,7 @@ public class SecurityConfig {
     .requestMatchers(POST,"/api/v1/coaches/me/plans").hasRole("COACH")
     .requestMatchers(PATCH,"/api/v1/coaches/me/plans/{plan_id}").hasRole("COACH")
     .requestMatchers(PUT,"/api/v1/coaches/me/plans/{plan_id}/recommendation").hasRole("COACH")
+    .requestMatchers(DELETE,"/api/v1/coaches/me/plans/{plan_id}/recommendation").hasRole("COACH")
     .requestMatchers(DELETE,"/api/v1/coaches/me/plans/{plan_id}").hasRole("COACH")
     .requestMatchers(POST,"/api/v1/coaches/me/plans/{plan_id}/unarchive").hasRole("COACH")
     .requestMatchers(GET,"/api/v1/users/me").authenticated()

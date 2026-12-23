@@ -1,0 +1,30 @@
+meta {
+  name: Remove coach plan recommendation
+  type: http
+  seq: 11
+}
+
+delete {
+  url: {{base_url}}/api/v1/coaches/me/plans/{{created_coach_plan_id}}/recommendation
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Removes recommendation from the owned plan", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data).to.equal(null);
+  });
+}
+
+docs {
+  COACH. Recommend the plan using request 32 before running this request.
+  Removes only the recommendation; the plan and subscriptions are unchanged.
+  409 PLAN_NOT_RECOMMENDED if it was not recommended, 403 FORBIDDEN for another coach's plan, 404 NOT_FOUND for an unknown plan.
+}

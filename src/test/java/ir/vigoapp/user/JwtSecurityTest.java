@@ -238,6 +238,21 @@ class JwtSecurityTest {
     .andExpect(status().isOk());
   verify(plans).recommend(ID, 2L);
  }
+ @Test void onlyCoachesCanRemovePlanRecommendations() throws Exception {
+  String path = "/api/v1/coaches/me/plans/2/recommendation";
+  mvc.perform(delete(path)).andExpect(status().isUnauthorized());
+  mvc.perform(delete(path).header("Authorization", "Bearer " + good("ATHLETE")))
+    .andExpect(status().isForbidden());
+  users.findById(ID).orElseThrow().setRole(Role.ADMIN);
+  mvc.perform(delete(path).header("Authorization", "Bearer " + good("ADMIN")))
+    .andExpect(status().isForbidden());
+  verifyNoInteractions(plans);
+
+  users.findById(ID).orElseThrow().setRole(Role.COACH);
+  mvc.perform(delete(path).header("Authorization", "Bearer " + good("COACH")).header("X-User-Id", "42"))
+    .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
+  verify(plans).removeRecommendation(ID, 2L);
+ }
  @Test void onlyCoachesCanArchiveOrRestorePlansAndAdminStatusRouteIsDenied() throws Exception {
   String coachPath = "/api/v1/coaches/me/plans/1";
 

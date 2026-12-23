@@ -130,6 +130,22 @@ public class CoachPlanManagementService {
         });
     }
 
+    public void removeRecommendation(long coachId, Long planId) {
+        write("remove_recommendation", coachId, planId, outcome -> {
+            // Use the same lock order as recommend so concurrent changes are serialized.
+            coaches.lockForPlanRecommendation(coachId).orElseThrow(ApiException::forbidden);
+            var plan = lockOwnedPlan(coachId, planId);
+            if (!plan.isRecommended()) {
+                throw new ApiException(409, "PLAN_NOT_RECOMMENDED", "Plan is not recommended", "این پلن پیشنهادی نیست");
+            }
+            plan.setRecommended(false);
+            plan.setUpdatedAt(Instant.now());
+            plans.flush();
+            outcome.saved(plan, Map.of("is_recommended", false));
+            return null;
+        });
+    }
+
     private void persist(CoachPlan plan, PlanSubmissionValidator.Submission submission) {
         var request = submission.request();
         plan.setTitle(request.title());
