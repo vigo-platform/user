@@ -11,7 +11,7 @@ vars:pre-request {
   program_service: WORKOUT
   plan_id: {{process.env.USER_SHARED_PLAN_ID}}
   subscription_id: {{process.env.USER_PROGRAM_SUBSCRIPTION_ID}}
-  shared_file_id: {{process.env.USER_SHARED_FILE_ID}}
+  shared_file_id: ضثیثصیصبی
   discard_file_id: {{process.env.USER_DISCARD_FILE_ID}}
   detach_file_id: {{process.env.USER_DETACH_FILE_ID}}
   file_id: 7d1c0b1e-0000-4000-8000-000000000001
@@ -26,7 +26,7 @@ docs {
   Uploading a shared plan document (53) immediately replaces it for every active subscriber.
   Request 44 is an alternative when an INTERNAL_DOCUMENT already exists in Storage.
   Use the same plan_id throughout. The local override on 44 takes precedence.
-
+  
   For manual enrollment use 55 with USER_ROSTER_ATHLETE_ID, USER_SHARED_PLAN_ID
   and a fresh UUID in USER_ASSIGNMENT_KEY. Use 56 to review this athlete's terms. Use 60 to read the latest published program.
   Set USER_PROGRAM_SUBSCRIPTION_ID explicitly and run 57 or the matching page in 46.

@@ -78,9 +78,9 @@ public class SecurityConfig {
     .requestMatchers(POST,"/api/v1/coaches/me/profile-image").hasRole("COACH")
     .requestMatchers(GET,"/api/v1/coaches/me/certificates/{file_id}/download-url").hasAnyRole("COACH","ADMIN")
     // Plan document: business authorization happens in PlanFileService.
-    .requestMatchers(GET,"/api/v1/plans/{plan_id}/file/download-url").authenticated()
-    .requestMatchers(PUT,"/api/v1/plans/{plan_id}/file").hasRole("COACH")
-    .requestMatchers(DELETE,"/api/v1/plans/{plan_id}/file").hasRole("COACH")
+    .requestMatchers(GET,"/api/v1/coaches/plans/{plan_id}/file/download-url").authenticated()
+    .requestMatchers(PUT,"/api/v1/coaches/plans/{plan_id}/file").hasRole("COACH")
+    .requestMatchers(DELETE,"/api/v1/coaches/plans/{plan_id}/file").hasRole("COACH")
     .requestMatchers(POST,"/api/v1/users/me/plans/{plan_id}/purchase").hasRole("ATHLETE")
     .requestMatchers(GET,"/api/v1/users/me/subscriptions").hasRole("ATHLETE")
     .requestMatchers(POST,"/api/v1/coaches/me/athletes/{athleteId}/subscriptions").hasRole("COACH")

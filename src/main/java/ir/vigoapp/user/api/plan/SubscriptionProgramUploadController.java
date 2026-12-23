@@ -32,7 +32,7 @@ import java.util.function.Function;
 @Import(ProgramUploadMultipart.ResolverConfiguration.class)
 public class SubscriptionProgramUploadController {
     public static final String PATH = "/api/v1/coaches/me/subscriptions/{subscription_id}/program-files";
-    public static final String SHARED_PATH = "/api/v1/plans/{plan_id}/file";
+    public static final String SHARED_PATH = "/api/v1/coaches/plans/{plan_id}/file";
     private final SubscriptionProgramUploadService uploads;
     private final PlanFileService plans;
     private final Path stagingDirectory;

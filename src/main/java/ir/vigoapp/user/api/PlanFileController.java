@@ -19,7 +19,7 @@ import java.util.UUID;
  * checked the subscription; there is no generic "give me a file" endpoint.
  */
 @RestController
-@RequestMapping("/api/v1/plans")
+@RequestMapping("/api/v1/coaches/plans")
 public class PlanFileController implements FileRequestErrors {
     private final PlanFileService files;
 

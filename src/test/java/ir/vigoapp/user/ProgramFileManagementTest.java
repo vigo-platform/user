@@ -200,7 +200,7 @@ public class ProgramFileManagementTest {
 
     @Test
     void sharedUploadAttachesImmediatelyAndStaleDetachDoesNotRemoveIt() throws Exception {
-        String path = "/api/v1/plans/3/file";
+        String path = "/api/v1/coaches/plans/3/file";
         CoachPlan plan = new CoachPlan() {};
         plan.setId(3L);
         org.springframework.test.util.ReflectionTestUtils.setField(plan, "coachId", 1L);

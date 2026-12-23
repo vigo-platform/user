@@ -72,7 +72,7 @@ file actions separate on the athlete dashboard.
 | `workflowStatus`, `source` | Display the current step. COACH_ASSIGNED terms have a null orderId. SITE_PURCHASE and LEGACY are also supported. |
 | `requiredServices`, `publishedServices` | Show a download action for each published service of a live term. Draft files remain private. |
 | `deliveryStatus`, `programRevision`, `programAssignedAt` | Show the personal download when active and DELIVERED. Request `GET /api/v1/users/me/subscriptions/{subscription_id}/program/download-url?service=WORKOUT` using the selected service code. A waiting subscription has revision zero. |
-| `sharedFileAvailable` | When true, use `GET /api/v1/plans/{plan_id}/file/download-url` with `planId`. This is independent of personal delivery. |
+| `sharedFileAvailable` | When true, use `GET /api/v1/coaches/plans/{plan_id}/file/download-url` with `planId`. This is independent of personal delivery. |
 
 Obtain a fresh signed URL on each click. Keep it out of persisted client state.
 The [delivery guide](../README.md#subscription-program-delivery) describes

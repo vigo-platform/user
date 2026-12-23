@@ -258,16 +258,16 @@ Errors: 400 `VALIDATION_FAILED`; 404 `NOT_FOUND` (including coach attempting to 
 | S41 | `PUT /api/v1/coaches/me/profile-image` | COACH; `{file_id}` → attach owned public profile image |
 | S42 | `GET /api/v1/coaches/{coachId}/card` | Public; coach card including `profile_image_url` |
 | S43 | `GET /api/v1/coaches/me/certificates/{fileId}/download-url` | COACH owning certificate or ADMIN; temporary URL |
-| S44 | `PUT /api/v1/plans/{planId}/file` | COACH; `{file_id}` → attach owned PRIVATE INTERNAL_DOCUMENT |
-| S45 | `GET /api/v1/plans/{planId}/file/download-url` | Owner COACH, ADMIN or live subscriber; `plan_id,url,expires_at` |
+| S44 | `PUT /api/v1/coaches/plans/{planId}/file` | COACH; `{file_id}` → attach owned PRIVATE INTERNAL_DOCUMENT |
+| S45 | `GET /api/v1/coaches/plans/{planId}/file/download-url` | Owner COACH, ADMIN or live subscriber; `plan_id,url,expires_at` |
 | S47 | `POST /api/v1/coaches/me/subscriptions/{subscriptionId}/program-files` | COACH; multipart file + X-Program-Service → 201 `file_id,service` |
 | S48 | `PUT /api/v1/coaches/me/subscriptions/{subscriptionId}/program` | COACH; complete file bundle + expected_revision → new revision |
 | S49 | `GET /api/v1/users/me/subscriptions/{subscriptionId}/program/download-url` | ATHLETE; query `service` → latest published `subscription_id,program_revision,service,url,expires_at` |
 | S50 | `GET /api/v1/coaches/me/subscriptions/{subscriptionId}/program-files` | COACH; paginated file catalog |
 | S51 | `GET /api/v1/coaches/me/subscriptions/{subscriptionId}/program-files/{fileId}/download-url` | COACH; preview a visible file of live owned subscription |
 | S52 | `DELETE /api/v1/coaches/me/subscriptions/{subscriptionId}/program-files/{fileId}` | COACH; discard draft only; repeat safe |
-| S53 | `POST /api/v1/plans/{planId}/file` | COACH; multipart file → 201 attach/replace shared document |
-| S54 | `DELETE /api/v1/plans/{planId}/file?file_id={fileId}` | COACH; detach exact current shared file; does not delete Storage object |
+| S53 | `POST /api/v1/coaches/plans/{planId}/file` | COACH; multipart file → 201 attach/replace shared document |
+| S54 | `DELETE /api/v1/coaches/plans/{planId}/file?file_id={fileId}` | COACH; detach exact current shared file; does not delete Storage object |
 
 ### Publish a program
 

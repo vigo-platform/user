@@ -623,7 +623,7 @@ class SubscriptionProgramIT {
     }
 
     private ResultActions attach(Purchase purchase, UUID fileId) throws Exception {
-        return mvc.perform(put("/api/v1/plans/{plan_id}/file", purchase.plan()).with(actor(purchase.coach(), "COACH"))
+        return mvc.perform(put("/api/v1/coaches/plans/{plan_id}/file", purchase.plan()).with(actor(purchase.coach(), "COACH"))
                 .contentType("application/json").content("{\"file_id\":\"" + fileId + "\"}"));
     }
 
@@ -785,7 +785,7 @@ class SubscriptionProgramIT {
                 .andExpect(jsonPath("$.code").value("PROGRAM_NOT_ASSIGNED"));
         assign(purchase.coach(), purchase.subscription(), SHARED_FILE, 0).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("PROGRAM_FILE_ALREADY_ASSIGNED"));
-        mvc.perform(get("/api/v1/plans/{plan_id}/file/download-url", purchase.plan()).with(actor(purchase.athlete(), "ATHLETE")))
+        mvc.perform(get("/api/v1/coaches/plans/{plan_id}/file/download-url", purchase.plan()).with(actor(purchase.athlete(), "ATHLETE")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.url").value(TestStorage.url(SHARED_FILE.toString())));
 
         STORAGE.register(DETACHED_FILE, purchase.coach(), Instant.now().minus(Duration.ofDays(1)));
@@ -813,7 +813,7 @@ class SubscriptionProgramIT {
         assertThatThrownBy(() -> plan(db, purchase.coach(), individual))
                 .isInstanceOf(DataIntegrityViolationException.class);
 
-        mvc.perform(get("/api/v1/plans/{plan_id}/file/download-url", purchase.plan()).with(actor(otherAthlete, "ATHLETE")))
+        mvc.perform(get("/api/v1/coaches/plans/{plan_id}/file/download-url", purchase.plan()).with(actor(otherAthlete, "ATHLETE")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.url").value(TestStorage.url(shared.toString())));
         download(otherAthlete, purchase.subscription()).andExpect(status().isNotFound());
         download(otherAthlete, otherSubscription).andExpect(status().isNotFound());
@@ -935,7 +935,7 @@ class SubscriptionProgramIT {
                 .andExpect(jsonPath("$.data.url").value(TestStorage.url(latest.toString())));
         assertThat(STORAGE.requests.get(latest.toString()).getTtlSeconds()).isEqualTo(600);
 
-        mvc.perform(put("/api/v1/plans/{plan_id}/file", purchase.plan()).with(actor(purchase.coach(), "COACH"))
+        mvc.perform(put("/api/v1/coaches/plans/{plan_id}/file", purchase.plan()).with(actor(purchase.coach(), "COACH"))
                         .contentType("application/json").content("{\"file_id\":\"" + first + "\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PROGRAM_FILE_ALREADY_ASSIGNED"));
     }

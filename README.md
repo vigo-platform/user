@@ -287,10 +287,10 @@ in `GET /api/v1/coaches/me/plan/{plan_id}`.
 
 | Route | Behavior |
 | --- | --- |
-| `POST /api/v1/plans/{plan_id}/file` | Owner uploads a multipart `file`. A 201 response means the private INTERNAL_DOCUMENT is attached immediately, replacing the previous reference. |
-| `PUT /api/v1/plans/{plan_id}/file` | Owner attaches an existing private INTERNAL_DOCUMENT via JSON `file_id`. |
-| `GET /api/v1/plans/{plan_id}/file/download-url` | Owner, admin or current subscriber. The signature is capped at ten minutes and, for subscribers, the end of access. |
-| `DELETE /api/v1/plans/{plan_id}/file?file_id={uuid}` | Owner detaches the expected reference. Other plans can keep using the same Storage object. |
+| `POST /api/v1/coaches/plans/{plan_id}/file` | Owner uploads a multipart `file`. A 201 response means the private INTERNAL_DOCUMENT is attached immediately, replacing the previous reference. |
+| `PUT /api/v1/coaches/plans/{plan_id}/file` | Owner attaches an existing private INTERNAL_DOCUMENT via JSON `file_id`. |
+| `GET /api/v1/coaches/plans/{plan_id}/file/download-url` | Owner, admin or current subscriber. The signature is capped at ten minutes and, for subscribers, the end of access. |
+| `DELETE /api/v1/coaches/plans/{plan_id}/file?file_id={uuid}` | Owner detaches the expected reference. Other plans can keep using the same Storage object. |
 
 Detaching a required guide for a live published term returns 409 `PLAN_FILE_IN_USE`.
 Replace the guide directly with POST or PUT to preserve access.
