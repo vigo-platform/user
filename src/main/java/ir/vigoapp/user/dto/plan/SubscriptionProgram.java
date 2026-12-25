@@ -57,7 +57,9 @@ public final class SubscriptionProgram {
             @JsonProperty("published_services") List<String> publishedServices,
             @JsonProperty("can_publish") boolean canPublish,
             Long amount, String currency, @JsonProperty("duration_days") Integer durationDays,
-            String description) { }
+            String description,
+            /** Source of the latest publication across file and dynamic deliveries; null when none. */
+            @JsonProperty("program_source") String programSource) { }
 
     public record ServiceFile(@NotBlank @Size(max=64) String service, @JsonProperty("file_id") @NotNull UUID fileId) { }
 

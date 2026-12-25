@@ -1,0 +1,61 @@
+meta {
+  name: 73 Save draft with invalid content
+  type: http
+  seq: 13
+}
+
+put {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/program/draft
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:pre-request {
+  if (bru.getVar("draft_version") === undefined) throw new Error("Run 62 first to set the current draft_version.");
+}
+
+body:json {
+  {
+    "draft_version": {{draft_version}},
+    "content": {
+      "workout": {
+        "days": [
+          {
+            "day_number": 1, "title": "Invalid day",
+            "exercises": [
+              { "position": 1, "exercise_id": 1, "sets": 0, "reps_min": 8, "rpe": 10.5 },
+              { "position": 2, "exercise_id": null, "sets": 3, "duration_seconds": 30 }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
+
+tests {
+  test("Invalid content is rejected with path-addressed issues", function () {
+    expect(res.getStatus()).to.equal(400);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const body = res.getBody();
+    expect(body.success).to.equal(false);
+    expect(body.code).to.equal("VALIDATION_FAILED");
+    expect(body.data.issues).to.be.an("array");
+    const has = (path, code) => body.data.issues.some(i => i.path === path && i.code === code);
+    expect(has("workout.days[0].exercises[0].sets", "OUT_OF_RANGE")).to.equal(true);
+    expect(has("workout.days[0].exercises[0].rpe", "OUT_OF_RANGE")).to.equal(true);
+    expect(has("workout.days[0].exercises[1].name", "REQUIRED")).to.equal(true);
+    expect(JSON.stringify(body)).to.not.include("Invalid day");
+  });
+}
+
+docs {
+  COACH. Negative case: every issue is reported at once with its document path and code
+  (sets 0 -> OUT_OF_RANGE; RPE 10.5 -> OUT_OF_RANGE; a custom exercise without a name ->
+  REQUIRED). The response never echoes submitted values and the stored draft is unchanged,
+  so draft_version stays the same.
+}

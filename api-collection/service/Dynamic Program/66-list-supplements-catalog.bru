@@ -1,0 +1,44 @@
+meta {
+  name: 66 List supplements catalogue
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{base_url}}/api/v1/program-catalog/supplements
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+params:query {
+  q: creatine
+  page: {{catalog_page}}
+  size: {{catalog_size}}
+}
+
+tests {
+  test("Supplement catalogue page", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.content).to.be.an("array");
+    expect(data.totalElements).to.be.a("number").and.at.least(1);
+    for (const item of data.content) {
+      expect(item.id).to.be.a("number");
+      expect(item.owner).to.be.oneOf(["GLOBAL", "OWN"]);
+      expect(item.category).to.be.oneOf(["PROTEIN", "CREATINE", "VITAMIN", "MINERAL", "OMEGA", "AMINO_ACID", "PRE_WORKOUT", "OTHER"]);
+      expect(item.default_unit).to.be.oneOf(["GRAM", "MILLIGRAM", "CAPSULE", "TABLET", "SCOOP", "MILLILITER", "DROP"]);
+    }
+  });
+}
+
+docs {
+  COACH only. GLOBAL supplements plus the calling coach's own rows. Filters: q
+  (name_fa/name_en), category. page/size as in 64. Coach-owned catalogue creation
+  (POST) is P1 and is not part of this MVP.
+}

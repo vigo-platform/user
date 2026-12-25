@@ -1,0 +1,49 @@
+meta {
+  name: 62 Get program draft
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/program/draft
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    const d = res.getBody().data;
+    bru.setVar("draft_version", String(d.draft_version));
+    bru.setVar("allowed_kinds", JSON.stringify(d.allowed_kinds));
+  }
+}
+
+tests {
+  test("COACH draft view", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.draft_version).to.be.a("number").and.at.least(0);
+    expect(data).to.have.property("content");
+    expect(data.allowed_kinds).to.be.an("array");
+    expect(data).to.have.property("assessment_revision");
+    if (data.draft_version === 0) expect(data.content == null).to.equal(true);
+    if (data.content) {
+      for (const section of ["workout", "nutrition", "supplement"]) expect(data.content).to.have.property(section);
+    }
+  });
+}
+
+docs {
+  COACH. When no draft has ever been saved the response is 200 with draft_version 0 and
+  content null. The first save (63) must send draft_version 0. Otherwise draft_version is
+  the optimistic version of the stored draft. Catalogue-referenced items return the
+  resolved catalogue name; custom items keep the typed name.
+
+  This request stores draft_version in a runtime variable; 63, 73 and 74 read it.
+}

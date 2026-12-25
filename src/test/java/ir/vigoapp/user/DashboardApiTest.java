@@ -71,7 +71,7 @@ class DashboardApiTest {
                 insert into plan_purchases select id,coach_id,athlete_id,plan_id,id,order_id from plan_subscriptions where id<14;
                 insert into plan_purchase_assessment_scopes(purchase_id,form_version,services)
                   select id,1,'["WORKOUT","NUTRITION"]' from plan_purchases;
-                insert into subscription_assessments values(10,now()),(11,null),(12,now()),(13,now());
+                insert into subscription_assessments (subscription_id, submitted_at) values(10,now()),(11,null),(12,now()),(13,now());
                 insert into plan_file_assignments(file_id,subscription_id,revision,assigned_at,service_code) values
                   (random_uuid(),10,1,dateadd(hour,-3,now()),'PROGRAM'),
                   (random_uuid(),10,2,dateadd(hour,-2,now()),'WORKOUT'),

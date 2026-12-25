@@ -1,0 +1,48 @@
+meta {
+  name: 69 Get program revision detail
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/program/revisions/{{revision}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Immutable revision detail", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(String(data.revision)).to.equal(String(bru.interpolate("{{revision}}")));
+    expect(data.source).to.be.oneOf(["FILE", "DYNAMIC"]);
+    expect(data.kinds).to.be.an("array");
+    expect(Number.isNaN(Date.parse(data.published_at))).to.equal(false);
+    if (data.source === "DYNAMIC") {
+      expect(data.content).to.be.an("object");
+      expect(data.content.schema).to.equal(1);
+      expect(data.content.kinds).to.deep.equal(data.kinds);
+      expect(data.draft_version).to.be.a("number");
+    } else {
+      expect(data.content == null).to.equal(true);
+      expect(data.files).to.be.an("array").and.not.be.empty;
+    }
+  });
+}
+
+docs {
+  COACH. Returns the immutable snapshot of one revision. Dynamic revisions include
+  draft_version, assessment_revision and the freeze-dried content snapshot (schema 1:
+  kinds, workout with exercises and summary, nutrition with meals/items/macros/totals,
+  supplement with items) exactly as the athlete saw it. File revisions return source
+  FILE, files[{service, file_id}] and content null; no download URL is generated here
+  and Storage is never called (use the existing program-files download-url requests for
+  files). Unknown revision -> 404 NOT_FOUND. Set the revision variable in 68 or in
+  folder vars (default 1).
+}

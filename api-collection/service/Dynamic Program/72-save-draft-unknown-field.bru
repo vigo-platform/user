@@ -1,0 +1,46 @@
+meta {
+  name: 72 Save draft with an unknown request field
+  type: http
+  seq: 12
+}
+
+put {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/program/draft
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:pre-request {
+  if (bru.getVar("draft_version") === undefined) throw new Error("Run 62 first.");
+}
+
+body:json {
+  {
+    "draft_version": {{draft_version}},
+    "unexpected": true,
+    "content": {}
+  }
+}
+
+tests {
+  test("Unknown request fields are rejected", function () {
+    expect(res.getStatus()).to.equal(400);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const body = res.getBody();
+    expect(body.success).to.equal(false);
+    expect(body.code).to.equal("VALIDATION_FAILED");
+    expect(body.data.issues).to.be.an("array");
+    expect(body.data.issues.some(i => i.path === "unexpected" && i.code === "UNKNOWN_FIELD")).to.equal(true);
+  });
+}
+
+docs {
+  COACH. Negative case: the request envelope only accepts draft_version,
+  assessment_revision and content. The whole request is refused (400 VALIDATION_FAILED,
+  data.issues[{path, code}]) before anything is written; the stored draft and its
+  draft_version are unchanged.
+}

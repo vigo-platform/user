@@ -1,0 +1,51 @@
+meta {
+  name: 68 List program revisions
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/program/revisions
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:post-response {
+  if (res.getStatus() === 200 && res.getBody().data.current_revision > 0) {
+    bru.setVar("revision", String(res.getBody().data.current_revision));
+  }
+}
+
+tests {
+  test("Revision history is the union of dynamic and file deliveries", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.current_revision).to.be.a("number").and.at.least(0);
+    expect(data.items).to.be.an("array");
+    let previous = Infinity;
+    for (const item of data.items) {
+      expect(item.revision).to.be.a("number");
+      expect(item.revision).to.be.below(previous);
+      previous = item.revision;
+      expect(item.source).to.be.oneOf(["FILE", "DYNAMIC"]);
+      expect(item.kinds).to.be.an("array");
+      expect(item.files).to.be.an("array");
+      if (item.source === "FILE") expect(item.files.length).to.be.at.least(1);
+    }
+  });
+}
+
+docs {
+  COACH. Newest first. Includes file deliveries and dynamic revisions, because the
+  athlete's history is the union of both sources under one revision counter. Each item
+  has revision, source (FILE/DYNAMIC), published_at, kinds, files[{service, file_id}],
+  file_id (only when the revision has exactly one file) and, for dynamic revisions,
+  draft_version and assessment_revision. The request stores the current revision in the
+  runtime variable used by 69. Unknown subscription or another coach -> 404.
+}

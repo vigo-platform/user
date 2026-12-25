@@ -1,0 +1,61 @@
+meta {
+  name: 70 Get my structured program (ATHLETE token)
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{base_url}}/api/v1/users/me/subscriptions/{{athlete_subscription_id}}/program
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_ATHLETE_BEARER_TOKEN}}
+}
+
+tests {
+  test("ATHLETE reads the latest published program", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(String(data.subscription_id)).to.equal(String(bru.interpolate("{{athlete_subscription_id}}")));
+    expect(data.program_revision).to.be.a("number").and.at.least(1);
+    expect(data.source).to.be.oneOf(["FILE", "DYNAMIC"]);
+    expect(data.kinds).to.be.an("array");
+    expect(data.deliveries).to.be.an("array").and.not.be.empty;
+    expect(data).to.not.have.property("draft");
+    expect(data).to.not.have.property("draft_version");
+    if (data.source === "DYNAMIC") {
+      expect(data.content).to.be.an("object");
+      expect(data.content.schema).to.equal(1);
+      expect(data.content.kinds).to.deep.equal(data.kinds);
+    } else {
+      expect(data.content == null).to.equal(true);
+    }
+    for (const row of data.deliveries) {
+      expect(row.service).to.be.oneOf(["WORKOUT", "NUTRITION", "SUPPLEMENT", "PROGRAM"]);
+      expect(row.source).to.be.oneOf(["FILE", "DYNAMIC"]);
+      if (row.source === "DYNAMIC") expect(row.content).to.be.an("object");
+      else expect(row.content == null).to.equal(true);
+    }
+  });
+}
+
+docs {
+  ATHLETE ONLY: set USER_ATHLETE_BEARER_TOKEN to an ATHLETE access token (a COACH token
+  gives 403 FORBIDDEN). Do not reuse USER_BEARER_TOKEN for this request.
+
+  Returns the latest published revision of the caller's own subscription. program_revision
+  and source describe the latest revision across both sources; content is the structured
+  snapshot when that latest revision is DYNAMIC and null when it is FILE (the file itself
+  is fetched with the existing GET /api/v1/users/me/subscriptions/{id}/program/download-url).
+  deliveries lists the current delivery per service across both sources: dynamic services
+  carry their frozen section in content, file services carry content null.
+
+  Errors: 404 NOT_FOUND for another athlete's or unknown subscription; 403
+  SUBSCRIPTION_NOT_ACTIVE when the subscription is cancelled, expired or not started;
+  404 PROGRAM_NOT_ASSIGNED when nothing has been published yet (waiting for program).
+  Drafts are never exposed here.
+}

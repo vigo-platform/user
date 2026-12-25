@@ -1,0 +1,46 @@
+meta {
+  name: 65 List foods catalogue
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{base_url}}/api/v1/program-catalog/foods
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+params:query {
+  q: egg
+  page: {{catalog_page}}
+  size: {{catalog_size}}
+}
+
+tests {
+  test("Food catalogue page", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.content).to.be.an("array");
+    expect(data.totalElements).to.be.a("number").and.at.least(1);
+    for (const item of data.content) {
+      expect(item.id).to.be.a("number");
+      expect(item.owner).to.be.oneOf(["GLOBAL", "OWN"]);
+      expect(item.serving_grams).to.be.a("number").and.greaterThan(0);
+      expect(item.kcal).to.be.a("number").and.at.least(0);
+      expect(item).to.include.all.keys("name_fa", "category", "serving_label", "protein_g", "carb_g", "fat_g");
+    }
+  });
+}
+
+docs {
+  COACH only. GLOBAL foods plus the calling coach's own COACH rows. Each row defines one
+  serving (serving_label, serving_grams) and per-serving kcal, protein_g, carb_g, fat_g
+  and optional fiber_g; meal item macros are computed from these values and frozen in
+  each published revision. Filters: q (name_fa/name_en), category. page/size as in 64.
+}

@@ -1,0 +1,46 @@
+meta {
+  name: 74 Save draft with a stale draft_version
+  type: http
+  seq: 14
+}
+
+put {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/program/draft
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:pre-request {
+  const version = bru.getVar("draft_version");
+  if (version === undefined) throw new Error("Run 62 first to set the current draft_version.");
+  bru.setVar("stale_draft_version", String(Number(version) + 1000));
+}
+
+body:json {
+  {
+    "draft_version": {{stale_draft_version}},
+    "content": {}
+  }
+}
+
+tests {
+  test("A stale draft_version never overwrites the draft", function () {
+    expect(res.getStatus()).to.equal(409);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const body = res.getBody();
+    expect(body.success).to.equal(false);
+    expect(body.code).to.equal("PROGRAM_DRAFT_CONFLICT");
+    expect(body.data.draft_version).to.equal(Number(bru.getVar("draft_version")));
+  });
+}
+
+docs {
+  COACH. Negative case: draft_version must equal the stored version. The response is 409
+  PROGRAM_DRAFT_CONFLICT with data.draft_version = the current stored version; the client
+  reloads 62 and retries. Nothing is written. The same protection prevents two concurrent
+  saves from silently overwriting each other.
+}

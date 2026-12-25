@@ -1,0 +1,29 @@
+meta {
+  name: 75 Coach overview with an ATHLETE token
+  type: http
+  seq: 15
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/program
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_ATHLETE_BEARER_TOKEN}}
+}
+
+tests {
+  test("ATHLETE cannot call coach builder endpoints", function () {
+    expect(res.getStatus()).to.equal(403);
+    expect(res.getBody().success).to.equal(false);
+    expect(res.getBody().code).to.equal("FORBIDDEN");
+  });
+}
+
+docs {
+  Negative case (role gate): needs an ATHLETE token in USER_ATHLETE_BEARER_TOKEN. The
+  coach builder endpoints accept only COACH; an ATHLETE receives 403 FORBIDDEN. Drafts
+  and program content are never returned to the wrong role.
+}

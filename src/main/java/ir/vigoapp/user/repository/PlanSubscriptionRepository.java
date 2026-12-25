@@ -44,7 +44,7 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
  String PROGRESS = """
     program.assessmentStatus as assessmentStatus, program.source as source,
     program.requiredServices as requiredServices, program.publishedServices as publishedServices,
-    program.delivered as delivered,
+    program.delivered as delivered, program.programSource as programSource,
     (plan.fileId is not null) as sharedFileAvailable
   """;
  String ATHLETE_FILTER = """
@@ -74,6 +74,8 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
   Instant getProgramAssignedAt();
   String getAssessmentStatus();
   String getSource();
+  /** FILE or DYNAMIC: source of the latest publication across both delivery sources. */
+  String getProgramSource();
   String getRequiredServices();
   String getPublishedServices();
   boolean getSharedFileAvailable();
