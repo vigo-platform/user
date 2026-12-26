@@ -18,6 +18,8 @@ import ir.vigoapp.user.repository.ProgramFileCatalog;
 import ir.vigoapp.user.service.storage.PrivateFileLinks;
 import ir.vigoapp.user.repository.PlanFileAssignmentRepository;
 import ir.vigoapp.user.repository.PlanSubscriptionRepository;
+import ir.vigoapp.user.repository.ProgramDeliveryRepository;
+import ir.vigoapp.user.repository.ProgramDeliveryRepository.LatestDelivery;
 import ir.vigoapp.user.service.storage.ProgramFileStorageEvidence;
 import ir.vigoapp.user.service.storage.StorageClient;
 import lombok.RequiredArgsConstructor;
@@ -48,6 +50,7 @@ public class SubscriptionProgramService {
     private final ProgramFileCatalog catalog;
     private final StorageClient storage;
     private final ProgramFileStorageEvidence evidence;
+    private final ProgramDeliveryRepository deliveries;
 
     @Transactional(readOnly = true)
     public Views.Paged<Summary> list(long coachId, Long rosterAthleteId, Boolean deliveredFilter, int page, int size) {
@@ -91,7 +94,8 @@ public class SubscriptionProgramService {
                 row.getProgramAssignedAt(), row.getRosterAthleteId(), row.getAssessmentStatus(), eligible, row.getSource(),
                 row.getAthleteId() != null, workflow, row.getSharedFileAvailable(), required, drafts,
                 missing, published,
-                ready, row.getAmount(), row.getCurrency(), row.getDurationDays(), row.getCoachNote());
+                ready, row.getAmount(), row.getCurrency(), row.getDurationDays(), row.getCoachNote(),
+                row.getProgramSource());
     }
 
     static String selectService(String requested, List<String> services) {
@@ -116,7 +120,8 @@ public class SubscriptionProgramService {
                     "فهرست فایل‌ها یا شناسهٔ یک فایل را وارد کنید");
         }
         var current = assignments.latest(subscriptionId);
-        int revision = revision(current);
+        var latest = deliveries.latest(subscriptionId);
+        int revision = latest.map(LatestDelivery::revision).orElse(0);
         requireAssessment(subscriptionId);
         var detail = subscriptions.findCoachDetail(coachId, subscriptionId).orElseThrow(ApiException::notFound);
         var required = ProgramProgress.required(detail.getRequiredServices());
@@ -134,9 +139,11 @@ public class SubscriptionProgramService {
         var currentFiles = current.stream().map(f -> new ServiceFile(f.getServiceCode(), f.getFileId())).toList();
         var changes = bundle.stream().filter(item -> !currentFiles.contains(item)).toList();
         if (request.expectedRevision() != revision) {
-            // Only a retry of the latest publication can bypass optimistic locking.
-            // Every file changed in that publication must be present in the retry.
-            if (request.expectedRevision() == revision - 1 && changes.isEmpty()
+            // Only a retry of the latest file publication can bypass optimistic locking.
+            // Every file changed in that publication must be present in the retry; a
+            // dynamic publication in between must never be skipped.
+            boolean latestIsFile = latest.map(LatestDelivery::source).map("FILE"::equals).orElse(false);
+            if (request.expectedRevision() == revision - 1 && latestIsFile && changes.isEmpty()
                     && current.stream().filter(f -> f.getRevision() == revision).allMatch(f ->
                     bundle.contains(new ServiceFile(f.getServiceCode(), f.getFileId())))) {
                 return result(subscriptionId, current, required);
@@ -174,12 +181,13 @@ public class SubscriptionProgramService {
         return files.stream().mapToInt(PlanFileAssignment::getRevision).max().orElse(0);
     }
 
-    private static Assignment result(long id, List<PlanFileAssignment> current, List<String> required) {
-        int revision = revision(current);
-        Instant time = current.stream().filter(f -> f.getRevision() == revision).findFirst()
-                .map(PlanFileAssignment::getAssignedAt).orElse(null);
+    private Assignment result(long id, List<PlanFileAssignment> current, List<String> required) {
+        var latest = deliveries.latest(id);
+        int revision = latest.map(LatestDelivery::revision).orElse(0);
+        Instant time = latest.map(LatestDelivery::publishedAt).orElse(null);
         var files = current.stream().map(f -> new ServiceFile(f.getServiceCode(), f.getFileId())).toList();
-        boolean delivered = files.stream().map(ServiceFile::service).toList().containsAll(required);
+        var services = deliveries.current(id).stream().map(ProgramDeliveryRepository.ServiceDelivery::service).toList();
+        boolean delivered = services.containsAll(required);
         return new Assignment(id, files.size() == 1 ? files.getFirst().fileId() : null,
                 delivered ? DELIVERED : WAITING_FOR_PROGRAM, revision, time, files);
     }
@@ -190,12 +198,27 @@ public class SubscriptionProgramService {
                 .orElseThrow(ApiException::notFound);
         requireLive(access.getStatus(), access.getStartsAt(), access.getEndsAt(), Instant.now());
         var files = assignments.latest(subscriptionId);
-        if (files.isEmpty() || (service != null && files.stream().noneMatch(f -> service.equals(f.getServiceCode()))
-                && ProgramProgress.required(subscriptions.findRequiredServices(subscriptionId).orElse(null)).contains(service)))
-            throw new ApiException(404, "PROGRAM_NOT_ASSIGNED", "No program has been assigned",
-                "برنامه‌ای اختصاص داده نشده است");
-        String code = selectService(service, files.stream().map(PlanFileAssignment::getServiceCode).toList());
-        var current = files.stream().filter(f -> code.equals(f.getServiceCode())).findFirst().orElseThrow();
+        var currentDeliveries = deliveries.current(subscriptionId);
+        var required = ProgramProgress.required(subscriptions.findRequiredServices(subscriptionId).orElse(null));
+        if (currentDeliveries.isEmpty()) throw notAssigned();
+        String code;
+        if (service != null) {
+            var delivery = currentDeliveries.stream().filter(d -> service.equals(d.service())).findFirst();
+            if (delivery.isPresent()) {
+                // A dynamic program is read through GET .../program, never through a signed file URL.
+                if (!"FILE".equals(delivery.get().source())) throw sourceNotFile();
+                code = service;
+            } else if (required.contains(service)) {
+                throw notAssigned();
+            } else {
+                code = selectService(service, files.stream().map(PlanFileAssignment::getServiceCode).toList());
+            }
+        } else {
+            if (files.isEmpty()) throw sourceNotFile();
+            code = selectService(null, files.stream().map(PlanFileAssignment::getServiceCode).toList());
+        }
+        var current = files.stream().filter(f -> code.equals(f.getServiceCode())).findFirst()
+                .orElseThrow(SubscriptionProgramService::sourceNotFile);
         requirePrivateProgram(current.getFileId(), access.getCoachId());
         var ttl = PrivateFileLinks.lifetime(access.getEndsAt());
         var link = storage.privateDownloadUrl(current.getFileId(), ttl);
@@ -209,7 +232,19 @@ public class SubscriptionProgramService {
             throw ApiException.conflict("PROGRAM_REVISION_CONFLICT");
         }
         PrivateFileLinks.validate(link, subscription.getEndsAt(), responseReceivedAt.plus(ttl));
-        return new Download(subscriptionId, revision(latest), code, link.url(), link.expiresAt());
+        int programRevision = deliveries.latest(subscriptionId).map(LatestDelivery::revision).orElse(revision(latest));
+        return new Download(subscriptionId, programRevision, code, link.url(), link.expiresAt());
+    }
+
+    private static ApiException notAssigned() {
+        return new ApiException(404, "PROGRAM_NOT_ASSIGNED", "No program has been assigned",
+                "برنامه‌ای اختصاص داده نشده است");
+    }
+
+    private static ApiException sourceNotFile() {
+        return new ApiException(409, "PROGRAM_SOURCE_NOT_FILE",
+                "The current program is delivered in the app, not as a file",
+                "برنامهٔ فعلی درون برنامه ارائه می‌شود، نه به‌صورت فایل");
     }
 
     private FileMetadata requirePrivateProgram(UUID fileId, long coachId) {
@@ -291,7 +326,7 @@ public class SubscriptionProgramService {
                 && endsAt != null && endsAt.isAfter(now);
     }
 
-    static void requireLive(SubscriptionStatus status, Instant startsAt, Instant endsAt, Instant now) {
+    public static void requireLive(SubscriptionStatus status, Instant startsAt, Instant endsAt, Instant now) {
         if (!live(status, startsAt, endsAt, now)) throw PrivateFileLinks.inactiveSubscription();
     }
 }

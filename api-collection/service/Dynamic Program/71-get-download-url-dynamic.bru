@@ -1,0 +1,33 @@
+meta {
+  name: 71 Download URL for a dynamic program (ATHLETE token)
+  type: http
+  seq: 11
+}
+
+get {
+  url: {{base_url}}/api/v1/users/me/subscriptions/{{athlete_subscription_id}}/program/download-url
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_ATHLETE_BEARER_TOKEN}}
+}
+
+tests {
+  test("A dynamic delivery is not a file", function () {
+    expect(res.getStatus()).to.equal(409);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    expect(res.getBody().success).to.equal(false);
+    expect(res.getBody().code).to.equal("PROGRAM_SOURCE_NOT_FILE");
+  });
+}
+
+docs {
+  ATHLETE ONLY (USER_ATHLETE_BEARER_TOKEN). Run after 67 while the dynamic revision is the
+  latest delivery (or when the requested service is currently delivered dynamically, e.g.
+  ?service=WORKOUT). The endpoint refuses with 409 PROGRAM_SOURCE_NOT_FILE instead of
+  asking Storage for a signed URL; the athlete should use 70 GET .../program. When the
+  latest delivery is a FILE, the existing download flow is unchanged and returns 200 with
+  a signed URL. A service that was never delivered returns 404 PROGRAM_NOT_ASSIGNED.
+}

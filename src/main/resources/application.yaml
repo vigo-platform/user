@@ -65,6 +65,9 @@ app:
   subscription-program-upload:
     enabled: ${PROGRAM_UPLOAD_ENABLED:false}
     staging-directory: ${PROGRAM_UPLOAD_STAGING_DIRECTORY:${java.io.tmpdir}}
+  dynamic-program:
+    # Structured in-app program builder (WORKOUT / NUTRITION / SUPPLEMENT). Off by default.
+    enabled: ${DYNAMIC_PROGRAM_ENABLED:false}
   outbox:
     enabled: ${OUTBOX_ENABLED:true}
     poll-ms: ${OUTBOX_POLL_MS:1000}

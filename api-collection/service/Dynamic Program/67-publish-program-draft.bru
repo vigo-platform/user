@@ -1,0 +1,67 @@
+meta {
+  name: 67 Publish program draft
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/program/publish
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:pre-request {
+  if (bru.getVar("draft_version") === undefined || bru.getVar("program_revision") === undefined) {
+    throw new Error("Run 61 (sets program_revision) and 62 (sets draft_version) first.");
+  }
+}
+
+body:json {
+  {
+    "expected_revision": {{program_revision}},
+    "draft_version": {{draft_version}}
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201) {
+    bru.setVar("program_revision", String(res.getBody().data.program_revision));
+    bru.setVar("program_source", res.getBody().data.source);
+  }
+}
+
+tests {
+  test("Publishes the next immutable revision", function () {
+    expect(res.getStatus()).to.equal(201);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.subscription_id).to.be.a("number");
+    expect(data.program_revision).to.be.a("number").and.at.least(1);
+    expect(data.source).to.equal("DYNAMIC");
+    expect(data.kinds).to.be.an("array").and.not.be.empty;
+    for (const kind of data.kinds) expect(kind).to.be.oneOf(["WORKOUT", "NUTRITION", "SUPPLEMENT"]);
+    expect(Number.isNaN(Date.parse(data.published_at))).to.equal(false);
+    expect(data).to.have.property("assessment_revision");
+  });
+}
+
+docs {
+  COACH. Turns the stored draft into the next immutable revision (unified counter shared
+  with file deliveries: new revision = current + 1) and freezes catalogue names and
+  macros into the snapshot. Returns 201; the draft is left untouched and
+  has_unpublished_changes becomes false in 61. The new program_revision is stored for
+  later requests.
+
+  Errors: 404 PROGRAM_DRAFT_NOT_FOUND (nothing saved); 404 NOT_FOUND (not this coach's
+  subscription); 409 PROGRAM_REVISION_CONFLICT with data.program_revision and
+  data.source (another publish or file assignment happened - refresh 61); 409
+  PROGRAM_DRAFT_CHANGED with data.draft_version (reload 62); 409 PROGRAM_EMPTY (nothing
+  publishable: rest days alone or meals without items do not count); 409
+  PROGRAM_KIND_NOT_IN_PLAN; 403 SUBSCRIPTION_NOT_ACTIVE; 400 VALIDATION_FAILED.
+  Publishing calls no Storage endpoint.
+}

@@ -1,0 +1,102 @@
+meta {
+  name: 63 Save program draft
+  type: http
+  seq: 3
+}
+
+put {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/program/draft
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:pre-request {
+  const version = bru.getVar("draft_version");
+  if (version === undefined || version === "") throw new Error("Run 62 first to load the current draft_version.");
+}
+
+body:json {
+  {
+    "draft_version": {{draft_version}},
+    "content": {
+      "workout": {
+        "days": [
+          {
+            "day_number": 1, "title": "Chest & back", "is_rest_day": false,
+            "notes": "Warm up 10 minutes before the first set.",
+            "exercises": [
+              { "position": 1, "exercise_id": 1, "sets": 4, "reps_min": 8, "reps_max": 12,
+                "rest_seconds": 90, "tempo": "2-0-1", "rpe": 7.5 },
+              { "position": 2, "exercise_id": null, "name": "Cable pull-through (custom)", "sets": 3,
+                "duration_seconds": 45, "rest_seconds": 60 }
+            ]
+          },
+          { "day_number": 2, "title": "Rest", "is_rest_day": true, "notes": null, "exercises": [] }
+        ]
+      },
+      "nutrition": {
+        "days": [
+          {
+            "day_number": 1, "title": "Day 1",
+            "meals": [
+              { "position": 1, "meal_type": "BREAKFAST", "title": "Breakfast", "time_hint": "07:30",
+                "items": [
+                  { "position": 1, "food_id": 1, "amount": 2, "unit": "SERVING" },
+                  { "position": 2, "food_id": 3, "amount": 100, "unit": "GRAM" },
+                  { "position": 3, "food_id": null, "name": "Home-made bread", "amount": 80, "unit": "GRAM" }
+                ] }
+            ]
+          }
+        ]
+      },
+      "supplement": {
+        "items": [
+          { "position": 1, "supplement_id": 1, "dose": 5, "unit": "GRAM", "timing": "POST_WORKOUT",
+            "frequency": "TRAINING_DAYS", "notes": "With 300 ml water." }
+        ]
+      }
+    }
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 200) bru.setVar("draft_version", String(res.getBody().data.draft_version));
+}
+
+tests {
+  test("Draft is replaced atomically", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.draft_version).to.be.a("number").and.at.least(1);
+    expect(data.content.workout.days).to.be.an("array").and.have.length(2);
+    expect(data.content.nutrition.days[0].meals[0].items).to.be.an("array").and.have.length(3);
+    expect(data.summary.workout).to.include.all.keys("training_days", "rest_days", "total_exercises", "total_sets");
+    expect(data.summary.nutrition).to.include.all.keys("days", "meals", "unknown_items", "daily_average");
+    expect(data.summary.nutrition.daily_average).to.include.all.keys("kcal", "protein_g", "carb_g", "fat_g");
+    expect(data.summary.supplement.count).to.equal(1);
+    for (const ex of data.content.workout.days[0].exercises) expect(ex.name).to.be.a("string").and.not.equal("");
+    for (const item of data.content.nutrition.days[0].meals[0].items) expect(item.name).to.be.a("string").and.not.equal("");
+  });
+}
+
+docs {
+  COACH. Whole-draft PUT with optimistic concurrency: draft_version must equal the stored
+  version (0 when no draft exists yet). On success the version increments and the response
+  stores the new draft_version for later requests. Catalogue seeds: exercise 1 = Barbell
+  Squat, food 1 = Egg, food 3 = cooked white rice, supplement 1 = Creatine (confirm with
+  64-66; ids may differ in your environment). The fixture contains WORKOUT, NUTRITION and
+  SUPPLEMENT; delete a section whose kind is not in allowed_kinds (61).
+
+  Errors: 409 PROGRAM_DRAFT_CONFLICT with data.draft_version (reload with 62 and retry);
+  409 PROGRAM_KIND_NOT_IN_PLAN with data.kind; 409 ASSESSMENT_REVISION_MISMATCH when the
+  optional assessment_revision no longer matches the submitted assessment; 403
+  SUBSCRIPTION_NOT_ACTIVE for a cancelled or expired subscription; 400 VALIDATION_FAILED
+  with data.issues[{path, code}]; 413 PROGRAM_TOO_LARGE above 256 KiB. Failed saves write
+  nothing. No Storage call is made.
+}

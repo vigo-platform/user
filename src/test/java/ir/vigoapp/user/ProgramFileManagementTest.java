@@ -88,7 +88,7 @@ public class ProgramFileManagementTest {
                          (13,1,3,2,102,'ACTIVE',now(),dateadd(day,1,now()),now());
                 insert into plan_purchases values (1000,1,2,3,10,100),(1001,1,2,3,11,101);
                 insert into plan_purchase_assessment_scopes (purchase_id,form_version,services) values (1000,1,'["WORKOUT"]'),(1001,1,'["WORKOUT"]');
-                insert into subscription_assessments values (10,now()),(11,null);
+                insert into subscription_assessments (subscription_id, submitted_at) values (10,now()),(11,null);
                 """);
         db.update("insert into plan_file_assignments (file_id,subscription_id,upload_subscription_id,revision,assigned_at,service_code) values (?,10,null,1,now(),'WORKOUT'), (?,10,10,2,now(),'WORKOUT')", OLD, CURRENT);
         upload(CURRENT, "READY");
@@ -625,7 +625,7 @@ public class ProgramFileManagementTest {
                         .content("{\"file_id\":\""+CURRENT+"\",\"expected_revision\":0}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ASSESSMENT_REQUIRED"));
         verifyNoInteractions(storage);
-        db.update("insert into subscription_assessments values (?, now())", id);
+        db.update("insert into subscription_assessments (subscription_id, submitted_at) values (?, now())", id);
         mvc.perform(get(path).with(coach)).andExpect(jsonPath("$.data.workflow_status").value("WAITING_FOR_PROGRAM"))
                 .andExpect(jsonPath("$.data.can_send_program").value(true));
         mvc.perform(patch(path).with(coach).contentType("application/json").content("{\"amount\":150000}"))

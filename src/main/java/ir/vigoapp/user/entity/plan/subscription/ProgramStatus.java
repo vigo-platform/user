@@ -22,4 +22,6 @@ public class ProgramStatus {
     private Integer revision;
     private boolean delivered;
     @Column(name = "assigned_at") private Instant assignedAt;
+    /** Source of the latest delivery across file and dynamic revisions (FILE / DYNAMIC / null). */
+    @Column(name = "program_source") private String programSource;
 }

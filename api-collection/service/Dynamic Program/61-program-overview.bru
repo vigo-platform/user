@@ -1,0 +1,61 @@
+meta {
+  name: 61 Program overview
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/program
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:post-response {
+  if (res.getStatus() === 200) {
+    const d = res.getBody().data;
+    bru.setVar("program_revision", String(d.delivery.program_revision));
+    bru.setVar("program_source", d.delivery.source || "");
+  }
+}
+
+tests {
+  test("COACH program overview", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(String(data.subscription_id)).to.equal(String(bru.interpolate("{{subscription_id}}")));
+    expect(data.allowed_kinds).to.be.an("array");
+    for (const kind of data.allowed_kinds) expect(kind).to.be.oneOf(["WORKOUT", "NUTRITION", "SUPPLEMENT"]);
+    expect(data.assessment).to.have.property("available");
+    expect(data.assessment.available).to.be.a("boolean");
+    expect(data.delivery).to.include.all.keys("status", "program_revision", "services");
+    expect(data.delivery.status).to.be.oneOf(["WAITING_FOR_PROGRAM", "DELIVERED"]);
+    expect(data.delivery.program_revision).to.be.a("number").and.at.least(0);
+    if (data.delivery.program_revision === 0) expect(data.delivery.source == null).to.equal(true);
+    else expect(data.delivery.source).to.be.oneOf(["FILE", "DYNAMIC"]);
+    expect(data.delivery.services).to.be.an("array");
+    for (const row of data.delivery.services) expect(row.source).to.be.oneOf(["FILE", "DYNAMIC"]);
+    expect(data.draft).to.include.all.keys("exists", "draft_version", "has_unpublished_changes");
+    expect(data.draft.exists).to.be.a("boolean");
+    expect(data.draft.draft_version).to.be.a("number").and.at.least(0);
+  });
+}
+
+docs {
+  COACH. A subscription of another coach or an unknown id returns 404 NOT_FOUND (never 403).
+  allowed_kinds is the intersection of the purchase-time snapshot services
+  (plan_purchase_assessment_scopes) with WORKOUT, NUTRITION and SUPPLEMENT; legacy
+  purchases without a snapshot fall back to the plan's current includes.
+
+  delivery.source is the source of the latest revision across file and dynamic deliveries
+  (null when nothing was ever published). delivery.services is the current delivery per
+  service across both sources; delivery.status is DELIVERED once every required service
+  has a current delivery. assessment.available is true only after the athlete submitted
+  the assessment that the plan requires. has_unpublished_changes compares the draft
+  version with the latest dynamic revision.
+}

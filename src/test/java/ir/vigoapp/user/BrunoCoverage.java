@@ -21,6 +21,13 @@ final class BrunoCoverage {
     private BrunoCoverage() {}
 
     static void verify(RequestMappingHandlerMapping mappings) throws IOException {
+        verify(mappings, Set.of());
+    }
+
+    /** Additional folders are checked only when their flag-gated controllers are enabled in the test. */
+    static void verify(RequestMappingHandlerMapping mappings, Set<String> additionalFolders) throws IOException {
+        var folders = new TreeSet<String>(FOLDERS);
+        folders.addAll(additionalFolders);
         var registered = new TreeSet<String>();
         var required = new TreeSet<String>();
         mappings.getHandlerMethods().forEach((mapping, handler) -> {
@@ -38,7 +45,7 @@ final class BrunoCoverage {
             }
         });
         var requests = new TreeSet<String>();
-        for (String folder : FOLDERS) {
+        for (String folder : folders) {
             try (var files = Files.list(Path.of("api-collection/service", folder))) {
                 for (var file : files.filter(f -> f.toString().endsWith(".bru") &&
                         !f.getFileName().toString().equals("folder.bru")).toList()) {

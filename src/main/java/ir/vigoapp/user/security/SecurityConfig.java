@@ -65,6 +65,12 @@ public class SecurityConfig {
       .requestMatchers(PUT,SubscriptionAssessmentController.ATHLETE_PATH).hasRole("ATHLETE")
       .requestMatchers(GET,SubscriptionAssessmentController.COACH_PATH).hasRole("COACH");
     }
+    if ("true".equalsIgnoreCase(environment.getProperty("app.dynamic-program.enabled"))) {
+     a.requestMatchers("/api/v1/coaches/me/subscriptions/{subscription_id}/program",
+        "/api/v1/coaches/me/subscriptions/{subscription_id}/program/**").hasRole("COACH")
+      .requestMatchers(GET,"/api/v1/program-catalog/**").hasRole("COACH")
+      .requestMatchers(GET,"/api/v1/users/me/subscriptions/{subscription_id}/program").hasRole("ATHLETE");
+    }
     a
     .requestMatchers(GET,"/api/v1/coaches/me/dashboard").hasRole("COACH")
     .requestMatchers(GET,"/api/v1/users/me/dashboard").hasRole("ATHLETE")

@@ -1,0 +1,26 @@
+meta {
+  name: Dynamic Program
+  seq: 12
+}
+
+vars:pre-request {
+  subscription_id: {{process.env.USER_DYNAMIC_SUBSCRIPTION_ID}}
+  athlete_subscription_id: {{process.env.USER_DYNAMIC_SUBSCRIPTION_ID}}
+  revision: 1
+  catalog_page: 0
+  catalog_size: 20
+  foreign_subscription_id: 999999
+}
+
+docs {
+  Dynamic Program Builder (requires app.dynamic-program.enabled=true; with the flag off
+  every route answers 401/403). COACH requests use USER_BEARER_TOKEN. Requests that say
+  ATHLETE need a separate ATHLETE access token in USER_ATHLETE_BEARER_TOKEN; never reuse
+  a COACH token for them. Set USER_DYNAMIC_SUBSCRIPTION_ID to a live subscription owned by
+  the coach whose allowed_kinds (61) include WORKOUT, NUTRITION and SUPPLEMENT, because
+  the saved fixture in 63 contains all three sections (delete a section the plan lacks).
+
+  Order: 61 (sets program_revision) -> 62 (sets draft_version) -> 63 (saves and increments
+  draft_version) -> 67 (publishes and increments program_revision) -> 68/69 -> 70/71.
+  Programs are stored in the User database as rows; nothing is uploaded to Storage.
+}

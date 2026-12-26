@@ -1,0 +1,28 @@
+meta {
+  name: 77 Athlete program with a COACH token
+  type: http
+  seq: 17
+}
+
+get {
+  url: {{base_url}}/api/v1/users/me/subscriptions/{{athlete_subscription_id}}/program
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("COACH cannot call the athlete read endpoint", function () {
+    expect(res.getStatus()).to.equal(403);
+    expect(res.getBody().success).to.equal(false);
+    expect(res.getBody().code).to.equal("FORBIDDEN");
+  });
+}
+
+docs {
+  Negative case (role gate): the athlete read endpoint accepts only ATHLETE; a COACH
+  bearer token receives 403 FORBIDDEN. Coaches read dynamic revisions through 69.
+}

@@ -1,0 +1,50 @@
+meta {
+  name: 64 List exercises catalogue
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{base_url}}/api/v1/program-catalog/exercises
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+params:query {
+  q: squat
+  page: {{catalog_page}}
+  size: {{catalog_size}}
+}
+
+tests {
+  test("Exercise catalogue page", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.content).to.be.an("array");
+    expect(data.totalElements).to.be.a("number").and.at.least(1);
+    expect(data.page).to.equal(0);
+    expect(data.size).to.equal(20);
+    for (const item of data.content) {
+      expect(item.id).to.be.a("number");
+      expect(item.owner).to.be.oneOf(["GLOBAL", "OWN"]);
+      expect(item.category).to.be.oneOf(["STRENGTH", "CARDIO", "MOBILITY", "CORE", "FLEXIBILITY", "PLYOMETRIC"]);
+      expect(item.equipment_level).to.be.oneOf(["NONE", "BASIC", "ADVANCED", "GYM"]);
+    }
+    if (data.content.length) expect(data.content[0].name.toLowerCase()).to.include("squat");
+  });
+}
+
+docs {
+  COACH only. Active GLOBAL rows plus active COACH rows owned by the caller (owner OWN);
+  another coach's custom rows are never returned. Optional filters: q (case-insensitive
+  substring on name/name_fa), category, equipment_level. page defaults to 0; size
+  defaults to 20, maximum 100. Invalid category or equipment_level returns 400
+  VALIDATION_FAILED with data.issues[{path, code}]. The front-end picker uses this
+  catalogue instead of any hardcoded list.
+}
