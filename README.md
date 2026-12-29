@@ -773,3 +773,30 @@ academic fields for those categories is rejected rather than silently dropped.
 Each certificate references a private Storage asset (`fileId`) and requires one;
 User stores no file bytes. The admin view exposes the references and the applicant
 data; the public status endpoint still exposes neither.
+
+### In-app notifications (Kafka v2)
+
+User can stage signed `NotificationRequested` commands on `notification.commands.v2` alongside existing `user.events` (which remain unchanged). Apply Flyway V34 and configure the User service:
+
+```dotenv
+OUTBOX_ENABLED=true
+NOTIFICATION_IN_APP_ENABLED=true
+NOTIFICATION_SIGNING_KEY=<same hexadecimal key registered for user-service in Notification>
+```
+
+Use a dedicated secret of at least 32 random bytes (64 hex characters). The feature is opt-in; enabling it without a valid hexadecimal key fails startup. Enable the existing assessment and/or dynamic program features when those routes are needed. The receiving service must enable its Kafka v2 and IN_APP support and allow the producer, custom template, and channel.
+
+| Successful business operation | Recipient | Command |
+|---|---|---|
+| First published revision (file or dynamic) | Athlete | انتشار برنامه جدید |
+| Later published revision (file or dynamic) | Athlete | به‌روزرسانی برنامه |
+| Verified Order settlement | Athlete | تأیید خرید |
+| Verified Order settlement | Coach | خرید برنامه |
+| Settlement with assessment scope, or coach assignment requiring assessment | Athlete | درخواست ارزیابی |
+| First final assessment submission | Coach | تکمیل فرم ارزیابی |
+
+A publication uses one command naming all actually published service kinds. Draft writes, HTTP errors, duplicate settlements, replayed file publications, and assessment draft/replay writes do not produce new commands. Revisions after the initial publication count as program updates; new independently published kinds use the same rule. Assessment edits after the first final submission do not repeat the completion notification. Manual assignments to an unlinked roster entry have no valid JWT subject, so no in-app command is generated until a qualifying operation has a linked account; historical actions are not backfilled.
+
+A committed outbox row stores the exact UTF-8 JSON and lowercase hex HMAC-SHA256 signature of `notification.commands.v2\n<payload>`. Kafka key is `user-service:<event_id>` and the signature is transmitted via `notification-signature`. Retries preserve the payload and signature. Each command has one internal user ID as a string, locale `fa`, and the custom in-app template. The purchase's related commands share a correlation UUID. No assessment answers are included.
+
+Kafka delivery is at least once; Notification must deduplicate by producer/event_id. Rotate the signing key only after draining pending signed commands (or retain verification support for the old key until they finish). Keep the key and outbox contents out of logs. Monitor the existing backlog/retry metrics and verify the actual broker/consumer integration in the deployment environment.

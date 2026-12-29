@@ -41,7 +41,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.datasource.username=sa", "spring.datasource.password=",
         "spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=none",
         "spring.kafka.bootstrap-servers=localhost:9092", "app.outbox.enabled=false",
-        "app.assessment.enabled=true", "app.subscription-program-upload.enabled=true"})
+        "app.assessment.enabled=true", "app.subscription-program-upload.enabled=true",
+        "app.notification.in-app.enabled=true", "app.notification.signing-key=01020304"})
 @AutoConfigureMockMvc
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 public class ProgramFileManagementTest {
@@ -161,6 +162,7 @@ public class ProgramFileManagementTest {
 
     @Test
     void uploadedDraftIsPrivateUntilPublishedAndARepeatDoesNotCreateAnotherRevision() throws Exception {
+        long before = db.queryForObject("select count(*) from outbox", Long.class);
         var owner = new UserAccount();
         owner.setRole(Role.COACH);
         when(users.lock(1L)).thenReturn(Optional.of(owner));
@@ -194,6 +196,11 @@ public class ProgramFileManagementTest {
         mvc.perform(put(ROOT + "/12/program").with(user("1").roles("COACH"))
                         .contentType("application/json").content(body.replace(fileId.toString(), OLD.toString())))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PROGRAM_REVISION_CONFLICT"));
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject("select count(*) from outbox", Long.class)).isEqualTo(before + 1);
+        var event = tools.jackson.databind.json.JsonMapper.builder().build().readTree(
+                db.queryForObject("select payload from outbox order by id desc limit 1", String.class));
+        org.assertj.core.api.Assertions.assertThat(event.at("/data/template_parameters/title").asString()).isEqualTo("انتشار برنامه جدید");
+        org.assertj.core.api.Assertions.assertThat(event.at("/data/deliveries/0/recipient/user_id").asString()).isEqualTo("2");
         db.update("delete from plan_file_assignments where file_id=?",fileId);
         db.update("delete from subscription_program_uploads where file_id=?",fileId);
     }
@@ -608,6 +615,32 @@ public class ProgramFileManagementTest {
 
     @Test
     @org.springframework.transaction.annotation.Transactional
+    void manualAssessmentRequestNotifiesTheLinkedAthleteExactlyOnce() throws Exception {
+        setupPlan(21,201);
+        db.update("update coach_athletes set user_id=2 where id=201");
+        when(scopes.saveManualAssessmentScope(anyLong())).thenAnswer(call ->
+                db.update("insert into plan_purchase_assessment_scopes values (null,1,?,?)",
+                        "[\"WORKOUT\",\"NUTRITION\",\"SUPPLEMENT\"]",call.<Long>getArgument(0)));
+        String request = """
+                {"planId":21,"assessmentRequired":true,"idempotencyKey":"%s","amount":0}
+                """.formatted(UUID.randomUUID());
+        long before = db.queryForObject("select count(*) from outbox", Long.class);
+        for (int i=0; i<2; i++) {
+            mvc.perform(post("/api/v1/coaches/me/athletes/201/subscriptions")
+                    .with(user("1").roles("COACH")).contentType("application/json").content(request))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.data.account_linked").value(true))
+                    .andExpect(jsonPath("$.data.workflow_status").value("WAITING_FOR_ASSESSMENT"));
+        }
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject("select count(*) from outbox", Long.class)).isEqualTo(before + 1);
+        var command = tools.jackson.databind.json.JsonMapper.builder().build().readTree(
+                db.queryForObject("select payload from outbox order by id desc limit 1", String.class));
+        org.assertj.core.api.Assertions.assertThat(command.at("/data/template_parameters/title").asString()).isEqualTo("درخواست ارزیابی");
+        org.assertj.core.api.Assertions.assertThat(command.at("/data/deliveries/0/recipient/user_id").asString()).isEqualTo("2");
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
     void manualFormBlocksBothUploadAndPublishUntilSubmitted() throws Exception {
         setupPlan(21,201);
         when(scopes.saveManualAssessmentScope(anyLong())).thenAnswer(call ->
@@ -616,7 +649,10 @@ public class ProgramFileManagementTest {
         String request = """
                 {"planId":21,"assessmentRequired":true,"idempotencyKey":"%s","amount":0}
                 """.formatted(UUID.randomUUID());
+        long before = db.queryForObject("select count(*) from outbox", Long.class);
         long id = createTerm(201,request,"WAITING_FOR_ASSESSMENT");
+        // An offline roster entry has no JWT subject yet.
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject("select count(*) from outbox", Long.class)).isEqualTo(before);
         String path = ROOT+"/"+id;
         var coach = user("1").roles("COACH");
         mvc.perform(post(path+"/program-files").with(coach))

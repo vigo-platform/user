@@ -1,5 +1,6 @@
 package ir.vigoapp.user.service.athlete;
 
+import ir.vigoapp.user.notification.NotificationCommands;
 import ir.vigoapp.user.api.ApiException;
 import ir.vigoapp.user.dto.plan.CoachAssignment.Create;
 import ir.vigoapp.user.dto.plan.CoachAssignment.Edit;
@@ -39,6 +40,7 @@ public class CoachAssignmentService {
     private final PlanSubscriptionRepository subscriptions;
     private final PlanPurchaseRepository scopes;
     private final SubscriptionProgramService programs;
+    private final NotificationCommands notifications;
 
     @Value("${app.assessment.enabled:false}")
     private boolean assessmentEnabled;
@@ -109,8 +111,11 @@ public class CoachAssignmentService {
             }
             throw e;
         }
-        if (body.assessmentRequired() && scopes.saveManualAssessmentScope(term.getId()) != 1) {
-            throw ApiException.conflict("ASSESSMENT_SCOPE_UNAVAILABLE");
+        if (body.assessmentRequired()) {
+            if (scopes.saveManualAssessmentScope(term.getId()) != 1) {
+                throw ApiException.conflict("ASSESSMENT_SCOPE_UNAVAILABLE");
+            }
+            notifications.assessmentRequested(term.getAthleteId(), term.getQuoteTitle());
         }
         return programs.detail(coach, term.getId());
     }

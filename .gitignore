@@ -17,3 +17,5 @@ api-collection/service/.env
 /test.log
 /integration.log
 .DS_Store
+
+AGENTS.md

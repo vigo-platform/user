@@ -1,5 +1,6 @@
 package ir.vigoapp.user.service.plan;
 
+import ir.vigoapp.user.notification.NotificationCommands;
 import ir.vigoapp.user.api.ApiException;
 import ir.vigoapp.user.domain.AccountStatus;
 import ir.vigoapp.user.domain.CoachStatus;
@@ -32,6 +33,7 @@ class PlanPurchaseStore {
     private final CoachPlanRepository plans;
     private final UserRepository users;
     private final PurchaseRoster roster;
+    private final NotificationCommands notifications;
 
     private boolean assessmentEnabled;
 
@@ -133,6 +135,10 @@ class PlanPurchaseStore {
         subscription.setUpdatedAt(Instant.now());
         purchase.setSubscriptionId(subscriptions.save(subscription).getId());
         roster.connect(purchase.getCoachId(), account);
+        if (notifications.enabled()) {
+            notifications.purchaseConfirmed(athleteId, purchase.getCoachId(), account.getDisplayName(),
+                    purchase.getQuoteTitle(), assessmentEnabled && purchases.hasSupportedAssessmentScope(purchase.getId()));
+        }
     }
 
     private PlanPurchase bindOrder(long purchaseReference, long orderId) {

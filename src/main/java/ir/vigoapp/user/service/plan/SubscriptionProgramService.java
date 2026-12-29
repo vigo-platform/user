@@ -1,5 +1,6 @@
 package ir.vigoapp.user.service.plan;
 
+import ir.vigoapp.user.notification.NotificationCommands;
 import ir.vigoapp.contracts.storage.v1.FileMetadata;
 import ir.vigoapp.contracts.storage.v1.FilePurpose;
 import ir.vigoapp.contracts.storage.v1.FileStatus;
@@ -51,6 +52,7 @@ public class SubscriptionProgramService {
     private final StorageClient storage;
     private final ProgramFileStorageEvidence evidence;
     private final ProgramDeliveryRepository deliveries;
+    private final NotificationCommands notifications;
 
     @Transactional(readOnly = true)
     public Views.Paged<Summary> list(long coachId, Long rosterAthleteId, Boolean deliveredFilter, int page, int size) {
@@ -174,6 +176,8 @@ public class SubscriptionProgramService {
                     : assignments.assignLegacyProgram(item.fileId(), subscriptionId, revision + 1, assignedAt, item.service());
             if (changed != 1) throw ApiException.conflict("PROGRAM_FILE_ALREADY_ASSIGNED");
         }
+        notifications.programPublished(subscription.getAthleteId(), revision + 1,
+                changes.stream().map(ServiceFile::service).toList());
         return result(subscriptionId, assignments.latest(subscriptionId), required);
     }
 

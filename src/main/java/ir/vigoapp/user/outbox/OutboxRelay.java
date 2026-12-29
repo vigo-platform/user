@@ -1,5 +1,8 @@
 package ir.vigoapp.user.outbox;
 import org.slf4j.Logger;
+import ir.vigoapp.user.notification.NotificationCommands;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import java.nio.charset.StandardCharsets;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -43,20 +46,29 @@ public class OutboxRelay {
   // Keep the row lock through broker ACK and mark. Reclaim uses SKIP LOCKED, so a slow
   // worker cannot be overtaken. Recheck token under lock fences stale claimed workers.
   try {
-   UUID eventId=tx.execute(s->{
-    var rows=jdbc.queryForList("select event_id,aggregate_id,payload from outbox where id=? and lease_token=? and published_at is null for update",c.id,c.token);
+   Published published=tx.execute(s->{
+    var rows=jdbc.queryForList("select event_id,aggregate_id,payload,topic,notification_signature from outbox where id=? and lease_token=? and published_at is null for update",c.id,c.token);
     if(rows.isEmpty())return null;
     var row=rows.getFirst();
     try {
      // Wait for the producer terminal outcome (delivery.timeout.ms=30000). An interrupt
      // must not release the aggregate head while the original send is still in flight.
-     kafka.send("user.events",row.get("aggregate_id").toString(),row.get("payload").toString()).join();
+     String topic=row.get("topic").toString();
+     String payload=row.get("payload").toString();
+     if(NotificationCommands.TOPIC.equals(topic)){
+      var record=new ProducerRecord<String,String>(topic,"user-service:"+row.get("event_id"),payload);
+      record.headers().add(NotificationCommands.SIGNATURE_HEADER,
+       row.get("notification_signature").toString().getBytes(StandardCharsets.US_ASCII));
+      kafka.send(record).join();
+     } else {
+      kafka.send("user.events",row.get("aggregate_id").toString(),payload).join();
+     }
     } catch(Exception e){throw new PublishFailed(NestedExceptionUtils.getMostSpecificCause(e).getClass().getSimpleName());}
     jdbc.update("update outbox set published_at=now(),lease_token=null,lease_until=null where id=? and lease_token=?",c.id,c.token);
-    return (UUID)row.get("event_id");
+    return new Published((UUID)row.get("event_id"),row.get("topic").toString());
    });
-   if(eventId!=null)log.atDebug().addKeyValue("event","outbox_event_published").addKeyValue("result","SUCCESS")
-    .addKeyValue("event_id",eventId).addKeyValue("outbox_id",c.id).addKeyValue("topic","user.events").log("User event published to Kafka.");
+   if(published!=null)log.atDebug().addKeyValue("event","outbox_event_published").addKeyValue("result","SUCCESS")
+    .addKeyValue("event_id",published.eventId()).addKeyValue("outbox_id",c.id).addKeyValue("topic",published.topic()).log("Outbox event published to Kafka.");
   } catch(RuntimeException e) {
    retries.increment();
    // Do not persist/log broker exception text, event payload, PII, or credentials.
@@ -72,6 +84,7 @@ public class OutboxRelay {
    }
   }
  }
+ record Published(UUID eventId,String topic) {}
  record Claim(long id,UUID token) {}
  static final class PublishFailed extends RuntimeException {
   final String reason;

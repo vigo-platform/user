@@ -27,7 +27,8 @@ class FlywayMigrationTest {
                         "V26__athlete_invitation_acceptance.sql", "V27__athlete_invitation_code_lookup.sql",
                         "V28__subscription_program_files.sql", "V29__coach_assigned_programs.sql",
                         "V30__dashboard_live_subscriptions.sql", "V31__incremental_program_delivery.sql",
-                        "V32__dynamic_program_builder.sql", "V33__dynamic_program_service_draft_versions.sql");
+                        "V32__dynamic_program_builder.sql", "V33__dynamic_program_service_draft_versions.sql",
+                        "V34__notification_command_outbox.sql");
     }
 
     @Test

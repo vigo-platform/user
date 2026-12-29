@@ -53,6 +53,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=none",
         "spring.kafka.bootstrap-servers=localhost:9092", "app.outbox.enabled=false",
         "app.assessment.enabled=true", "app.subscription-program-upload.enabled=true",
+        "app.notification.in-app.enabled=true", "app.notification.signing-key=01020304",
         "app.dynamic-program.enabled=true"})
 @AutoConfigureMockMvc
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -193,10 +194,12 @@ class DynamicProgramTest {
         var athlete = user("2").roles("ATHLETE");
         String base = COACH + "/28/program";
         String athleteUrl = MINE + "/28/program";
+        long before = db.queryForObject("select count(*) from outbox", Long.class);
         mvc.perform(put(base + "/draft").with(coach).contentType(MediaType.APPLICATION_JSON)
                         .content(body(0, 1, ALL_KINDS))).andExpect(status().isOk());
         mvc.perform(get(base).with(coach))
                 .andExpect(jsonPath("$.data.draft.unpublished_kinds", contains("WORKOUT", "NUTRITION", "SUPPLEMENT")));
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject("select count(*) from outbox", Long.class)).isEqualTo(before);
         mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
                         .content(publishBody(0, 1, "[\"WORKOUT\"]")))
                 .andExpect(status().isCreated())
@@ -275,6 +278,15 @@ class DynamicProgramTest {
                 .andExpect(jsonPath("$.data.content.nutrition").doesNotExist());
         mvc.perform(get(base).with(coach))
                 .andExpect(jsonPath("$.data.draft.has_unpublished_changes").value(false));
+        var events = db.queryForList("select payload from outbox order by id", String.class);
+        org.assertj.core.api.Assertions.assertThat(events).hasSize((int) before + 5);
+        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        var first = json.readTree(events.get((int) before));
+        var last = json.readTree(events.getLast());
+        org.assertj.core.api.Assertions.assertThat(first.at("/data/template_parameters/title").asString()).isEqualTo("انتشار برنامه جدید");
+        org.assertj.core.api.Assertions.assertThat(last.at("/data/template_parameters/title").asString()).isEqualTo("به‌روزرسانی برنامه");
+        org.assertj.core.api.Assertions.assertThat(last.at("/data/template_parameters/body").asString()).contains("تمرینی و مکمل").doesNotContain("غذایی");
+        org.assertj.core.api.Assertions.assertThat(last.at("/data/deliveries/0/recipient/user_id").asString()).isEqualTo("2");
     }
 
     @Test

@@ -9,6 +9,18 @@ import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import ir.vigoapp.contracts.user.v1.ActivatePlanSubscriptionRequest;
 import ir.vigoapp.contracts.user.v1.UserServiceGrpc;
 import ir.vigoapp.user.api.ApiException;
+import ir.vigoapp.user.notification.NotificationCommands;
+import ir.vigoapp.user.outbox.OutboxRelay;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.springframework.kafka.core.KafkaTemplate;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.mockito.ArgumentCaptor;
+import java.util.concurrent.CompletableFuture;
+import java.util.HexFormat;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import tools.jackson.databind.JsonNode;
 import ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus;
 import ir.vigoapp.user.dto.plan.PlanPurchases.Subscription;
 import ir.vigoapp.user.entity.plan.subscription.PlanPurchase;
@@ -67,6 +79,7 @@ class PlanPurchaseFlowTest {
     private static final long SECOND_COACH = 4;
     private static final long SECOND_COACH_PLAN = 12;
 
+    private static final String SIGNING_KEY = "01".repeat(32);
     private OrderClient orders;
     private PlanPurchaseStore store;
     private PlanPurchaseService purchases;
@@ -94,7 +107,7 @@ class PlanPurchaseFlowTest {
 
     @BeforeEach
     void setUp() {
-        db.update("delete from athlete_invitations; delete from plan_purchases; delete from plan_subscriptions; delete from coach_athletes; delete from coach_plans; delete from coach_profiles; delete from users");
+        db.update("delete from outbox; delete from athlete_invitations; delete from plan_purchases; delete from plan_subscriptions; delete from coach_athletes; delete from coach_plans; delete from coach_profiles; delete from users");
         db.update("""
                 insert into users (id, email, password_hash, display_name, role, status, credentials_changed_at, created_at, updated_at)
                 values (1, 'athlete@example.test', 'hash', 'Athlete', 'ATHLETE', 'ACTIVE', now(), now(), now()),
@@ -120,16 +133,92 @@ class PlanPurchaseFlowTest {
         var subscriptions = repositories.getRepository(PlanSubscriptionRepository.class);
         var roster = new PurchaseRoster(repositories.getRepository(CoachAthleteRepository.class),
                 repositories.getRepository(AthleteInvitationRepository.class));
+        var notifications = new NotificationCommands(db, JsonMapper.builder().build(), true, SIGNING_KEY);
         store = new PlanPurchaseStore(repositories.getRepository(PlanPurchaseRepository.class), subscriptions,
                 repositories.getRepository(CoachPlanRepository.class), repositories.getRepository(UserRepository.class),
-                roster);
+                roster, notifications);
         store.setAssessmentEnabled("true");
         includeWorkout(PLAN);
         includeWorkout(11);
         includeWorkout(SECOND_COACH_PLAN);
         orders = mock(OrderClient.class);
         purchases = transactional(new PlanPurchaseService(transactional(store), orders, subscriptions));
-        assessments = transactional(new SubscriptionAssessmentService(db, JsonMapper.builder().build()));
+        assessments = transactional(new SubscriptionAssessmentService(db, JsonMapper.builder().build(), notifications));
+    }
+
+    private List<JsonNode> notificationPayloads() {
+        var json = JsonMapper.builder().build();
+        return db.queryForList("select payload from outbox where topic='notification.commands.v2' order by id", String.class)
+                .stream().map(json::readTree).toList();
+    }
+
+    private static String notificationTitle(JsonNode event) {
+        return event.at("/data/template_parameters/title").asString();
+    }
+
+    private static String notificationRecipient(JsonNode event) {
+        return event.at("/data/deliveries/0/recipient/user_id").asString();
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void signedNotificationCommandsRetryWithTheSameKeyPayloadAndHeader() throws Exception {
+        when(orders.create(any())).thenReturn(9903L);
+        purchases.purchase(ATHLETE, PLAN, UUID.randomUUID());
+        purchases.activate(referenceOf(ATHLETE, PLAN), 9903L, Instant.now().minusSeconds(1));
+        KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
+        when(kafka.send(any(ProducerRecord.class)))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker unavailable")))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        var relay = new OutboxRelay(db, kafka, new JpaTransactionManager(entityManagerFactory.getObject()),
+                new SimpleMeterRegistry());
+        relay.poll();
+        assertThat(db.queryForObject("select count(*) from outbox where published_at is null", Integer.class)).isOne();
+        db.update("update outbox set available_at=now()");
+        relay.poll();
+        assertThat(db.queryForObject("select count(*) from outbox where published_at is null", Integer.class)).isZero();
+        ArgumentCaptor<ProducerRecord<String, String>> records = ArgumentCaptor.forClass((Class) ProducerRecord.class);
+        verify(kafka, times(4)).send(records.capture());
+        var first = records.getAllValues().getFirst();
+        var last = records.getAllValues().getLast();
+        assertThat(last.key()).isEqualTo(first.key());
+        assertThat(last.value()).isEqualTo(first.value());
+        assertThat(last.headers().lastHeader("notification-signature").value())
+                .isEqualTo(first.headers().lastHeader("notification-signature").value());
+        var json = JsonMapper.builder().build();
+        for (var record : records.getAllValues()) {
+            var event = json.readTree(record.value());
+            assertThat(record.topic()).isEqualTo("notification.commands.v2");
+            assertThat(record.key()).isEqualTo("user-service:" + UUID.fromString(event.get("event_id").asString()));
+            assertThat(event.get("event_type").asString()).isEqualTo("NotificationRequested");
+            assertThat(event.get("event_version").asInt()).isEqualTo(2);
+            assertThat(event.at("/data/template_id").asString()).isEqualTo("notification.in_app.custom.v1");
+            assertThat(event.at("/data/deliveries/0/channel").asString()).isEqualTo("IN_APP");
+            assertThat(event.at("/data/deliveries").size()).isOne();
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(HexFormat.of().parseHex(SIGNING_KEY), "HmacSHA256"));
+            String signature = HexFormat.of().formatHex(mac.doFinal(("notification.commands.v2\n" + record.value()).getBytes(UTF_8)));
+            assertThat(new String(record.headers().lastHeader("notification-signature").value(), UTF_8)).isEqualTo(signature);
+        }
+    }
+
+    @Test
+    void notificationOutboxFailureRollsBackSettlementAndRetryStagesOnce() {
+        when(orders.create(any())).thenReturn(9904L);
+        purchases.purchase(ATHLETE, PLAN, UUID.randomUUID());
+        long reference = referenceOf(ATHLETE, PLAN);
+        db.execute("alter table outbox add constraint reject_notification check (topic <> 'notification.commands.v2')");
+        try {
+            assertThatThrownBy(() -> purchases.activate(reference, 9904L, Instant.now().minusSeconds(1)))
+                    .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+            assertThat(purchases.list(ATHLETE, true, 0, 20).content()).isEmpty();
+            assertThat(notificationPayloads()).isEmpty();
+        } finally {
+            db.execute("alter table outbox drop constraint reject_notification");
+        }
+        purchases.activate(reference, 9904L, Instant.now().minusSeconds(1));
+        purchases.activate(reference, 9904L, Instant.now().minusSeconds(1));
+        assertThat(notificationPayloads()).hasSize(3);
     }
 
     @Test
@@ -285,7 +374,15 @@ class PlanPurchaseFlowTest {
         assertThatThrownBy(() -> purchases.activate(referenceOf(ATHLETE, PLAN), 9999L, settledAt))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code).isEqualTo("ORDER_ID_MISMATCH"));
         assertThat(purchases.list(ATHLETE, true, 0, 20).content()).isEmpty();
+        assertThat(notificationPayloads()).isEmpty();
         purchases.activate(referenceOf(ATHLETE, PLAN), 9901L, settledAt);
+        purchases.activate(referenceOf(ATHLETE, PLAN), 9901L, settledAt);
+        assertThat(notificationPayloads()).extracting(PlanPurchaseFlowTest::notificationTitle)
+                .containsExactly("تأیید خرید", "خرید برنامه", "درخواست ارزیابی");
+        assertThat(notificationPayloads()).extracting(PlanPurchaseFlowTest::notificationRecipient)
+                .containsExactly("1", "3", "1");
+        assertThat(notificationPayloads()).extracting(n -> n.get("correlation_id").asString())
+                .containsOnly(notificationPayloads().getFirst().get("correlation_id").asString());
         long id = subscriptionId(ATHLETE, PLAN);
         var empty = assessments.athlete(ATHLETE, id);
         assertThat(empty.status()).isEqualTo("NOT_STARTED");
@@ -295,6 +392,7 @@ class PlanPurchaseFlowTest {
         var save = AssessmentChecks.request(0, false, Map.of("trainingDays", 3));
         assertThatThrownBy(() -> assessments.write(OTHER_ATHLETE, id, save)).hasMessage("NOT_FOUND");
         assertThat(assessments.write(ATHLETE, id, save).revision()).isEqualTo(1);
+        assertThat(notificationPayloads()).hasSize(3);
         assertThatThrownBy(() -> assessments.coach(3, id)).hasMessage("NOT_FOUND");
 
         var send = AssessmentChecks.request(1, true, Map.of("primaryGoal","STRENGTH",
@@ -302,6 +400,10 @@ class PlanPurchaseFlowTest {
         assertThat(assessments.write(ATHLETE, id, send).revision()).isEqualTo(2);
         assertThat(assessments.write(ATHLETE, id, send).revision()).isEqualTo(2);
         assertThat(assessments.coach(3, id).answers()).isEqualTo(send.get("answers"));
+        assertThat(notificationPayloads()).hasSize(4);
+        assertThat(notificationTitle(notificationPayloads().getLast())).isEqualTo("تکمیل فرم ارزیابی");
+        assertThat(notificationRecipient(notificationPayloads().getLast())).isEqualTo("3");
+        assertThat(notificationPayloads().getLast().toString()).doesNotContain("primaryGoal", "limitations");
         assertThatThrownBy(() -> assessments.coach(SECOND_COACH, id)).hasMessage("NOT_FOUND");
         db.update("update coach_profiles set status='PENDING' where user_id=3");
         assertThatThrownBy(() -> assessments.coach(3, id)).hasMessage("NOT_FOUND");

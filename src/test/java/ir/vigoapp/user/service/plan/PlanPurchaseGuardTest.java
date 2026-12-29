@@ -27,7 +27,7 @@ class PlanPurchaseGuardTest {
         var users = mock(UserRepository.class);
         var roster = mock(PurchaseRoster.class);
         var orders = mock(OrderClient.class);
-        var store = new PlanPurchaseStore(purchases, subscriptions, plans, users, roster);
+        var store = new PlanPurchaseStore(purchases, subscriptions, plans, users, roster, mock(ir.vigoapp.user.notification.NotificationCommands.class));
         store.setAssessmentEnabled("false");
         var service = new PlanPurchaseService(store, orders, subscriptions);
         var account = new UserAccount();

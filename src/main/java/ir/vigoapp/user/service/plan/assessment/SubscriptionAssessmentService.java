@@ -1,5 +1,6 @@
 package ir.vigoapp.user.service.plan.assessment;
 
+import ir.vigoapp.user.notification.NotificationCommands;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -17,10 +18,12 @@ import static ir.vigoapp.user.service.plan.assessment.AssessmentV1.*;
 public class SubscriptionAssessmentService {
     private final JdbcTemplate db;
     private final ObjectMapper json;
+    private final NotificationCommands notifications;
 
-    public SubscriptionAssessmentService(JdbcTemplate db, ObjectMapper json) {
+    public SubscriptionAssessmentService(JdbcTemplate db, ObjectMapper json, NotificationCommands notifications) {
         this.db = db;
         this.json = json;
+        this.notifications = notifications;
     }
 
     @Transactional(readOnly = true)
@@ -37,11 +40,11 @@ public class SubscriptionAssessmentService {
     public View write(long actor, long id, Map<String,Object> body) {
         // Serialize the first write as well as subsequent edits. A separate SELECT
         // after acquiring this lock sees the latest committed revision.
-        var ids = db.queryForList("""
-                SELECT id FROM plan_subscriptions
+        var coachIds = db.queryForList("""
+                SELECT coach_id FROM plan_subscriptions
                 WHERE id = ? AND athlete_id = ? FOR UPDATE
                 """, Long.class, id, actor);
-        if (ids.isEmpty()) throw notFound();
+        if (coachIds.isEmpty()) throw notFound();
         var current = load(actor, id, false);
         var next = apply(current, body, Instant.now().truncatedTo(ChronoUnit.MICROS));
         if (next == current) return current;
@@ -70,6 +73,9 @@ public class SubscriptionAssessmentService {
                     statement.setInt(5, current.revision());
                 });
         if (changed != 1) throw conflict("ASSESSMENT_REVISION_CONFLICT");
+        if (current.submittedAt() == null && next.submittedAt() != null) {
+            notifications.assessmentSubmitted(coachIds.getFirst(), actor);
+        }
         return next;
     }
 

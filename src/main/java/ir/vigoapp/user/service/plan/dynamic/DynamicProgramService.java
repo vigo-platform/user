@@ -1,5 +1,6 @@
 package ir.vigoapp.user.service.plan.dynamic;
 
+import ir.vigoapp.user.notification.NotificationCommands;
 import ir.vigoapp.user.api.ApiException;
 import ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus;
 import ir.vigoapp.user.dto.plan.DynamicProgram.AthleteDelivery;
@@ -47,16 +48,18 @@ public class DynamicProgramService {
     private final ProgramCatalogRepository catalog;
     private final ProgramEntitlements entitlements;
     private final ProgramStore store;
+    private final NotificationCommands notifications;
 
     public DynamicProgramService(ObjectMapper json, PlanSubscriptionRepository subscriptions,
                                  ProgramDeliveryRepository deliveries, ProgramCatalogRepository catalog,
-                                 ProgramEntitlements entitlements, ProgramStore store) {
+                                 ProgramEntitlements entitlements, ProgramStore store, NotificationCommands notifications) {
         this.json = json;
         this.subscriptions = subscriptions;
         this.deliveries = deliveries;
         this.catalog = catalog;
         this.entitlements = entitlements;
         this.store = store;
+        this.notifications = notifications;
     }
 
     // ------------------------------------------------------------------ C1 overview
@@ -169,6 +172,7 @@ public class DynamicProgramService {
             // The cross-source trigger is the last line of defence behind the subscription row lock.
             throw ProgramProblem.conflict("PROGRAM_REVISION_CONFLICT", revisionConflict(current, latest));
         }
+        notifications.programPublished(subscription.getAthleteId(), revision, kinds);
         return new PublishResult(subscriptionId, revision, "DYNAMIC", kinds, publishedAt, header.assessmentRevision());
     }
 
