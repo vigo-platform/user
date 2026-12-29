@@ -21,6 +21,7 @@ public final class ProgramProblem extends RuntimeException {
             Map.entry("PROGRAM_NOT_ASSIGNED", "No program has been assigned"),
             Map.entry("PROGRAM_SOURCE_NOT_FILE", "The current program is delivered in the app, not as a file"),
             Map.entry("ASSESSMENT_REVISION_MISMATCH", "The submitted assessment revision changed"),
+            Map.entry("CATALOG_NAME_CONFLICT", "An active personal catalogue item already has this name"),
             Map.entry("NOT_FOUND", "Resource not found"));
     private static final Map<String, String> FA = Map.ofEntries(
             Map.entry("VALIDATION_FAILED", "اعتبارسنجی برنامه ناموفق بود"),
@@ -34,6 +35,7 @@ public final class ProgramProblem extends RuntimeException {
             Map.entry("PROGRAM_NOT_ASSIGNED", "هنوز برنامه‌ای اختصاص داده نشده است"),
             Map.entry("PROGRAM_SOURCE_NOT_FILE", "برنامهٔ فعلی درون برنامه ارائه می‌شود، نه به‌صورت فایل"),
             Map.entry("ASSESSMENT_REVISION_MISMATCH", "نسخهٔ ارزیابی ارسال‌شده تغییر کرده است"),
+            Map.entry("CATALOG_NAME_CONFLICT", "آیتم فعال دیگری با این نام در بانک شخصی وجود دارد"),
             Map.entry("NOT_FOUND", "منبع یافت نشد"));
 
     public final int status;

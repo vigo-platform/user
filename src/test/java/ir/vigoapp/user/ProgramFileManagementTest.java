@@ -64,6 +64,7 @@ public class ProgramFileManagementTest {
     @MockitoBean ProgramFileStorageEvidence evidence;
     @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager entityManager;
     @Autowired MockMvc mvc;
+    @Autowired ir.vigoapp.user.repository.PlanSubscriptionRepository subscriptions;
     @Autowired JdbcTemplate db;
 
     @Test
@@ -469,6 +470,104 @@ public class ProgramFileManagementTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.program.subscription_id").value(id))
                 .andExpect(jsonPath("$.data.program.account_linked").value(false));
         verifyNoInteractions(storage);
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void coachSoftDeletesPurchasedTermAndMayAssignAgainWithoutExposingItsHistory() throws Exception {
+        setupPlan(27,209);
+        var otherUser = new UserAccount();
+        otherUser.setId(3L);
+        otherUser.setRole(Role.COACH);
+        var otherCoach = new ir.vigoapp.user.entity.CoachProfile();
+        otherCoach.setUser(otherUser);
+        otherCoach.setUserId(3L);
+        otherCoach.setStatus(ir.vigoapp.user.domain.CoachStatus.APPROVED);
+        when(coaches.findByUserId(3L)).thenReturn(Optional.of(otherCoach));
+        db.update("insert into users values (4,'New athlete')");
+        db.update("update coach_athletes set user_id=4 where id=209");
+        db.update("""
+                insert into plan_subscriptions(id,coach_id,plan_id,athlete_id,order_id,status,starts_at,ends_at,created_at)
+                values (170,1,27,4,1700,'ACTIVE',dateadd(day,-1,now()),dateadd(day,3,now()),now())
+                """);
+        db.update("insert into plan_purchases values (1170,1,4,27,170,1700)");
+        db.update("insert into plan_purchase_assessment_scopes(purchase_id,form_version,services) values (1170,1,'[\"WORKOUT\"]')");
+        db.update("insert into subscription_assessments(subscription_id,submitted_at) values (170,now())");
+        UUID file = UUID.randomUUID();
+        db.update("insert into plan_file_assignments(file_id,subscription_id,revision,assigned_at,service_code) values (?,170,1,now(),'WORKOUT')", file);
+        var coach = user("1").roles("COACH");
+        var athlete = user("4").roles("ATHLETE");
+        String path = ROOT + "/170";
+        String roster = "/api/v1/coaches/me/athletes/209";
+        String payload = """
+                {"planId":27,"assessmentRequired":false,"idempotencyKey":"%s","startsAt":"%s"}
+                """.formatted(UUID.randomUUID(), Instant.now().plusSeconds(86400 * 10));
+        org.assertj.core.api.Assertions.assertThat(subscriptions.hasActiveSubscription(27L,4L,
+                ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus.ACTIVE, Instant.now())).isTrue();
+        // Active purchased term prevents assignment even with a later nonoverlapping start.
+        mvc.perform(post(roster + "/subscriptions").with(coach).contentType("application/json").content(payload))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SUBSCRIPTION_OVERLAP"));
+        mvc.perform(get(roster + "/programs/latest").with(coach))
+                .andExpect(jsonPath("$.data.program.subscription_id").value(170));
+        mvc.perform(delete(path).with(user("3").roles("COACH"))).andExpect(status().isNotFound());
+        mvc.perform(delete(path).with(athlete)).andExpect(status().isForbidden());
+        mvc.perform(delete(path)).andExpect(status().isUnauthorized());
+        for (int i=0;i<2;i++) {
+            mvc.perform(delete(path).with(coach)).andExpect(status().isNoContent()).andExpect(content().string(""));
+        }
+        org.assertj.core.api.Assertions.assertThat(subscriptions.hasActiveSubscription(27L,4L,
+                ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus.ACTIVE, Instant.now())).isFalse();
+        org.assertj.core.api.Assertions.assertThat(subscriptions.findLivePlanEnd(27L,4L,Instant.now())).isEmpty();
+        mvc.perform(get(path).with(coach)).andExpect(status().isNotFound());
+        mvc.perform(get(roster + "/subscriptions").with(coach))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.totalElements").value(0));
+        mvc.perform(get(ROOT).with(coach)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[?(@.subscription_id == 170)]").isEmpty());
+        for (boolean active : new boolean[]{true,false}) {
+            mvc.perform(get(MINE).param("active", Boolean.toString(active)).with(athlete))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.content[?(@.subscriptionId == 170)]").isEmpty());
+        }
+        mvc.perform(get(roster + "/programs/latest").with(coach))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data").doesNotExist());
+        mvc.perform(get(path + "/program-files").with(coach)).andExpect(status().isNotFound());
+        mvc.perform(get(MINE + "/170/program/download-url").with(athlete)).andExpect(status().isNotFound());
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject(
+                "select count(*) from plan_subscriptions where id=170 and deleted_at is not null and status='CANCELLED'", Long.class)).isOne();
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject(
+                "select count(*) from plan_purchases where subscription_id=170", Long.class)).isOne();
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject(
+                "select count(*) from plan_file_assignments where subscription_id=170", Long.class)).isOne();
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject(
+                "select count(*) from subscription_assessments where subscription_id=170", Long.class)).isOne();
+        mvc.perform(post(roster + "/subscriptions").with(coach).contentType("application/json").content(payload))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.workflow_status").value("SCHEDULED"));
+        verifyNoInteractions(storage);
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void softDeletedManualAssignmentRequiresNewKeyAndPendingPaymentCannotBeRemoved() throws Exception {
+        setupPlan(28,210);
+        String key = UUID.randomUUID().toString();
+        String payload = """
+                {"planId":28,"assessmentRequired":false,"idempotencyKey":"%s"}
+                """.formatted(key);
+        long id = createTerm(210,payload,"WAITING_FOR_PROGRAM");
+        var coach = user("1").roles("COACH");
+        String roster = "/api/v1/coaches/me/athletes/210/subscriptions";
+        mvc.perform(post(roster).with(coach).contentType("application/json")
+                        .content(payload.replace(key, UUID.randomUUID().toString())))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SUBSCRIPTION_OVERLAP"));
+        mvc.perform(delete(ROOT + "/" + id).with(coach)).andExpect(status().isNoContent());
+        mvc.perform(post(roster).with(coach).contentType("application/json").content(payload))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SUBSCRIPTION_DELETED"));
+        long next = createTerm(210,payload.replace(key,UUID.randomUUID().toString()),"WAITING_FOR_PROGRAM");
+        org.assertj.core.api.Assertions.assertThat(next).isNotEqualTo(id);
+        db.update("insert into plan_subscriptions(id,coach_id,plan_id,athlete_id,status,created_at) values (180,1,28,2,'PENDING_PAYMENT',now())");
+        mvc.perform(delete(ROOT + "/180").with(coach)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SUBSCRIPTION_PAYMENT_PENDING"));
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject(
+                "select count(*) from plan_subscriptions where id=180 and deleted_at is null and status='PENDING_PAYMENT'",Long.class)).isOne();
     }
 
     @Test

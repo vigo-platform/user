@@ -23,7 +23,7 @@ public interface UserRepository extends JpaRepository<UserAccount,Long>, JpaSpec
                    where x.email=:email and x.user_id is null and x.archived_at is null
                    having count(*)=1)
       and exists (select 1 from plan_subscriptions s where s.roster_athlete_id=ca.id
-                  and s.coach_id=ca.coach_id and s.status <> 'CANCELLED')
+                  and s.coach_id=ca.coach_id and s.deleted_at is null and s.status <> 'CANCELLED')
     """, nativeQuery=true)
  int linkAssignedAthlete(String email, long userId);
 

@@ -20,7 +20,7 @@ public class DashboardRepository {
     }
 
     private static final String LIVE = """
-            s.status = 'ACTIVE' AND s.starts_at <= :at AND s.ends_at > :at
+            s.deleted_at IS NULL AND s.status = 'ACTIVE' AND s.starts_at <= :at AND s.ends_at > :at
             """;
 
     // Keep the owner and live-term predicates inside the projection. OFFSET 0 prevents

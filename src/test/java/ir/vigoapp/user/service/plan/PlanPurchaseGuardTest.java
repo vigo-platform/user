@@ -5,6 +5,9 @@ import ir.vigoapp.user.domain.AccountStatus;
 import ir.vigoapp.user.domain.Role;
 import ir.vigoapp.user.entity.UserAccount;
 import ir.vigoapp.user.entity.plan.subscription.PlanPurchase;
+import ir.vigoapp.user.entity.plan.subscription.PlanSubscription;
+import ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus;
+import java.time.Instant;
 import ir.vigoapp.user.repository.CoachPlanRepository;
 import ir.vigoapp.user.repository.PlanPurchaseRepository;
 import ir.vigoapp.user.repository.PlanSubscriptionRepository;
@@ -19,6 +22,36 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class PlanPurchaseGuardTest {
+    @Test
+    void replayOfSettledThenDeletedSubscriptionDoesNotReactivateOrNotify() {
+        var purchases = mock(PlanPurchaseRepository.class);
+        var subscriptions = mock(PlanSubscriptionRepository.class);
+        var plans = mock(CoachPlanRepository.class);
+        var users = mock(UserRepository.class);
+        var roster = mock(PurchaseRoster.class);
+        var notifications = mock(ir.vigoapp.user.notification.NotificationCommands.class);
+        var store = new PlanPurchaseStore(purchases, subscriptions, plans, users, roster, notifications);
+        var purchase = new PlanPurchase();
+        purchase.setOrderId(55L);
+        purchase.setSubscriptionId(8L);
+        var term = new PlanSubscription();
+        term.setId(8L);
+        term.setStatus(SubscriptionStatus.CANCELLED);
+        term.setDeletedAt(Instant.now());
+        when(purchases.findAthleteId(7L)).thenReturn(Optional.of(1L));
+        when(users.lock(1L)).thenReturn(Optional.of(new UserAccount()));
+        when(purchases.lock(7L)).thenReturn(Optional.of(purchase));
+        when(subscriptions.findById(8L)).thenReturn(Optional.of(term));
+        store.activate(7L, 55L, Instant.now().minusSeconds(60));
+        assertThat(term.getStatus()).isEqualTo(SubscriptionStatus.CANCELLED);
+        assertThat(term.getDeletedAt()).isNotNull();
+        verify(subscriptions, never()).save(any());
+        verifyNoInteractions(plans, roster, notifications);
+        // The tombstone does not bypass order identity validation.
+        assertThatThrownBy(() -> store.activate(7L, 56L, Instant.now().minusSeconds(60)))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code).isEqualTo("ORDER_ID_MISMATCH"));
+    }
+
     @Test
     void disabledAssessmentBlocksNewOrdersButPreservesExistingPurchaseReplays() {
         var purchases = mock(PlanPurchaseRepository.class);

@@ -12,7 +12,7 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
  /** True when this athlete holds a live subscription to this plan. */
  @Query("""
   select count(s) > 0 from PlanSubscription s
-  where s.planId=:planId and s.athleteId=:athleteId
+  where s.deletedAt is null and s.planId=:planId and s.athleteId=:athleteId
     and s.status=:active and s.startsAt <= :now and s.endsAt > :now
   """)
  boolean hasActiveSubscription(@Param("planId") Long planId,@Param("athleteId") Long athleteId,
@@ -20,14 +20,14 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
 
  @Query("""
   select max(s.endsAt) from PlanSubscription s
-  where s.planId = :planId and s.athleteId = :athleteId and s.status = ACTIVE
+  where s.deletedAt is null and s.planId = :planId and s.athleteId = :athleteId and s.status = ACTIVE
     and s.startsAt <= :now and s.endsAt > :now
   """)
  Optional<Instant> findLivePlanEnd(long planId, long athleteId, Instant now);
 
  @Query("""
   select count(s)>0 from PlanSubscription s join ProgramStatus st on st.subscriptionId = s.id
-  where s.planId=:planId and s.status=ACTIVE and s.endsAt>:now and st.delivered = true
+  where s.deletedAt is null and s.planId=:planId and s.status=ACTIVE and s.endsAt>:now and st.delivered = true
     and (st.source <> 'LEGACY' or st.requiredServices is not null)
   """)
  boolean needsSharedDocument(long planId, Instant now);
@@ -35,11 +35,12 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
  Optional<PlanSubscription> findByCoachIdAndAssignmentKey(long coachId, java.util.UUID key);
 
  @Query("""
-  select count(s) > 0 from PlanSubscription s where s.planId=:planId and s.status=ACTIVE
+  select count(s) > 0 from PlanSubscription s where s.deletedAt is null and s.planId=:planId and s.status=ACTIVE
     and (s.rosterAthleteId=:rosterId or s.athleteId=:accountId)
-    and s.startsAt < :end and s.endsAt > :start
+    and ((s.startsAt <= :now and s.endsAt > :now)
+      or (s.startsAt < :end and s.endsAt > :start))
   """)
- boolean overlaps(long planId, long rosterId, Long accountId, Instant start, Instant end);
+ boolean overlaps(long planId, long rosterId, Long accountId, Instant now, Instant start, Instant end);
 
  String PROGRESS = """
     program.assessmentStatus as assessmentStatus, program.source as source,
@@ -50,7 +51,7 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
  String ATHLETE_FILTER = """
   from PlanSubscription s join CoachPlan plan on plan.id = s.planId
   join ProgramStatus program on program.subscriptionId = s.id
-  where s.athleteId = :athleteId and (
+  where s.deletedAt is null and s.athleteId = :athleteId and (
     (:active = true and s.status = ACTIVE and s.startsAt <= :now and s.endsAt > :now)
     or (:active = false
         and (s.status in (EXPIRED, CANCELLED) or (s.status = ACTIVE and s.endsAt <= :now)))
@@ -100,19 +101,26 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
  }
 
  @Lock(LockModeType.PESSIMISTIC_WRITE)
+ @Query("select s from PlanSubscription s where s.id=:id and s.coachId=:coachId and s.deletedAt is null")
  Optional<PlanSubscription> findByIdAndCoachId(long id, long coachId);
 
- @Query("select p.requiredServices from ProgramStatus p where p.subscriptionId = :subscriptionId")
+ /** Only the soft-delete operation may lock an already hidden subscription. */
+ @Lock(LockModeType.PESSIMISTIC_WRITE)
+ @Query("select s from PlanSubscription s where s.id=:id and s.coachId=:coachId")
+ Optional<PlanSubscription> lockIncludingDeleted(long id, long coachId);
+
+ @Query("select p.requiredServices from ProgramStatus p join PlanSubscription s on s.id=p.subscriptionId where p.subscriptionId=:subscriptionId and s.deletedAt is null")
  Optional<String> findRequiredServices(long subscriptionId);
 
- @Query("select p.assessmentStatus from ProgramStatus p where p.subscriptionId = :subscriptionId")
+ @Query("select p.assessmentStatus from ProgramStatus p join PlanSubscription s on s.id=p.subscriptionId where p.subscriptionId=:subscriptionId and s.deletedAt is null")
  Optional<String> findAssessmentStatus(long subscriptionId);
 
- Optional<ProgramAccess> findProgramAccessByIdAndCoachId(long id, long coachId);
+ Optional<ProgramAccess> findProgramAccessByIdAndCoachIdAndDeletedAtIsNull(long id, long coachId);
 
- Optional<ProgramAccess> findProgramAccessByIdAndAthleteId(long id, long athleteId);
+ Optional<ProgramAccess> findProgramAccessByIdAndAthleteIdAndDeletedAtIsNull(long id, long athleteId);
 
  @Lock(LockModeType.PESSIMISTIC_READ)
+ @Query("select s from PlanSubscription s where s.id=:id and s.athleteId=:athleteId and s.deletedAt is null")
  Optional<PlanSubscription> findByIdAndAthleteId(long id, long athleteId);
 
  interface ProgramAccess {
@@ -131,7 +139,7 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
      (roster.id = s.rosterAthleteId or (s.rosterAthleteId is null and roster.userId = s.athleteId))
   """;
  String FILTER = """
-  where s.coachId = :coachId and (:rosterAthleteId is null or roster.id = :rosterAthleteId)
+  where s.deletedAt is null and s.coachId = :coachId and (:rosterAthleteId is null or roster.id = :rosterAthleteId)
     and (:delivered is null or (:delivered = true and program.delivered = true)
          or (:delivered = false and program.delivered = false))
   """;
@@ -147,18 +155,18 @@ public interface PlanSubscriptionRepository extends JpaRepository<PlanSubscripti
 
  // List with a hard limit avoids Page's extra count. The dashboard counts the same actionable set.
  @Query(COACH_SELECT + """
-  where s.coachId=:coachId and s.status=ACTIVE and s.startsAt<=:now and s.endsAt>:now
+  where s.deletedAt is null and s.coachId=:coachId and s.status=ACTIVE and s.startsAt<=:now and s.endsAt>:now
     and program.delivered = false and program.assessmentStatus in ('SUBMITTED','NOT_REQUIRED')
   order by s.createdAt desc, s.id desc limit 5
   """)
  java.util.List<CoachSubscription> recentPendingPrograms(long coachId, Instant now);
 
- @Query(COACH_SELECT + " where s.coachId=:coachId and s.id=:id")
+ @Query(COACH_SELECT + " where s.deletedAt is null and s.coachId=:coachId and s.id=:id")
  Optional<CoachSubscription> findCoachDetail(long coachId, long id);
 
  // Latest publication (not creation date); includes completed, cancelled and expired history.
  @Query(COACH_SELECT + """
-  where s.coachId=:coachId and roster.id=:rosterAthleteId
+  where s.deletedAt is null and s.coachId=:coachId and roster.id=:rosterAthleteId
     and program.revision is not null
   order by program.assignedAt desc, s.id desc limit 1
   """)

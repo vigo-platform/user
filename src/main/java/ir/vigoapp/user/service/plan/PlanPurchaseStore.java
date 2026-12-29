@@ -116,6 +116,9 @@ class PlanPurchaseStore {
         var subscription = purchase.getSubscriptionId() == null
                 ? new PlanSubscription()
                 : subscriptions.findById(purchase.getSubscriptionId()).orElseThrow(ApiException::notFound);
+        // A successful historical payment may be replayed after the coach
+        // removes access. Acknowledge it, but never restore the subscription.
+        if (subscription.getDeletedAt() != null) return;
         if (subscription.getStatus() == CANCELLED) throw ApiException.conflict("ORDER_SUBSCRIPTION_CANCELLED");
         if (subscription.getStatus() != PENDING_PAYMENT) return;
         // The plan PATCH checks for subscriptions under a write lock.

@@ -320,6 +320,39 @@ class PlanPurchaseFlowTest {
     }
 
     @Test
+    void softDeletedPurchaseCanBeBoughtAgainAndSettlementReplayDoesNotRestoreAccess() {
+        when(orders.create(any())).thenReturn(9801L, 9802L);
+        var oldKey = UUID.randomUUID();
+        purchases.purchase(ATHLETE, PLAN, oldKey);
+        long oldReference = referenceOf(ATHLETE, PLAN);
+        Instant settled = Instant.now().minusSeconds(5);
+        purchases.activate(oldReference, 9801L, settled);
+        long oldTerm = purchases.list(ATHLETE, true, 0, 20).content().getFirst().subscriptionId();
+        assertThatThrownBy(() -> purchases.purchase(ATHLETE, PLAN, UUID.randomUUID()))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code).isEqualTo("PLAN_PURCHASE_ALREADY_OPEN"));
+        db.update("update plan_subscriptions set status='CANCELLED', deleted_at=now(), updated_at=now() where id=?", oldTerm);
+        assertThat(purchases.list(ATHLETE, true, 0, 20).content()).isEmpty();
+        assertThat(purchases.list(ATHLETE, false, 0, 20).content()).isEmpty();
+        assertThatThrownBy(() -> assessments.athlete(ATHLETE, oldTerm)).hasMessage("NOT_FOUND");
+        assertThatThrownBy(() -> assessments.coach(3, oldTerm)).hasMessage("NOT_FOUND");
+        assertThatThrownBy(() -> assessments.write(ATHLETE, oldTerm, Map.of())).hasMessage("NOT_FOUND");
+        var notificationsBefore = notificationPayloads().size();
+        purchases.activate(oldReference, 9801L, settled);
+        assertThat(notificationPayloads()).hasSize(notificationsBefore);
+        assertThat(purchases.purchase(ATHLETE, PLAN, oldKey).orderId()).isEqualTo(9801);
+        assertThat(purchases.purchase(ATHLETE, PLAN, UUID.randomUUID()).orderId()).isEqualTo(9802);
+        long nextReference = db.queryForObject("select id from plan_purchases where order_id=9802", Long.class);
+        purchases.activate(nextReference, 9802L, Instant.now().minusSeconds(1));
+        purchases.activate(oldReference, 9801L, settled);
+        assertThat(purchases.list(ATHLETE, true, 0, 20).content()).singleElement().satisfies(term -> {
+            assertThat(term.subscriptionId()).isNotEqualTo(oldTerm);
+            assertThat(term.orderId()).isEqualTo(9802);
+        });
+        assertThat(db.queryForObject("select count(*) from plan_subscriptions where id=? and deleted_at is not null",Long.class,oldTerm)).isOne();
+        assertThat(db.queryForObject("select count(*) from plan_purchases where id=? and subscription_id=?",Long.class,oldReference,oldTerm)).isOne();
+    }
+
+    @Test
     void athleteWithAnActiveCoachCanBuyFromAnotherCoach() {
         activeSubscription(ATHLETE, 3);
         when(orders.create(any())).thenReturn(9102L);

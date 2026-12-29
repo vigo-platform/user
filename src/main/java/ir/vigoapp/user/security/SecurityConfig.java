@@ -68,7 +68,7 @@ public class SecurityConfig {
     if ("true".equalsIgnoreCase(environment.getProperty("app.dynamic-program.enabled"))) {
      a.requestMatchers("/api/v1/coaches/me/subscriptions/{subscription_id}/program",
         "/api/v1/coaches/me/subscriptions/{subscription_id}/program/**").hasRole("COACH")
-      .requestMatchers(GET,"/api/v1/program-catalog/**").hasRole("COACH")
+      .requestMatchers("/api/v1/program-catalog/**").hasRole("COACH")
       .requestMatchers(GET,"/api/v1/users/me/subscriptions/{subscription_id}/program").hasRole("ATHLETE");
     }
     a
@@ -97,6 +97,7 @@ public class SecurityConfig {
      "/api/v1/coaches/me/athletes/{athleteId}/programs/latest",
      "/api/v1/coaches/me/subscriptions/{subscription_id}/program-files",
      "/api/v1/coaches/me/subscriptions/{subscription_id}/program-files/{file_id}/download-url").hasRole("COACH")
+    .requestMatchers(DELETE,"/api/v1/coaches/me/subscriptions/{id}").hasRole("COACH")
     .requestMatchers(DELETE,"/api/v1/coaches/me/subscriptions/{subscription_id}/program-files/{file_id}").hasRole("COACH")
     .requestMatchers(PUT,"/api/v1/coaches/me/subscriptions/{subscription_id}/program").hasRole("COACH")
     .requestMatchers(GET,"/api/v1/users/me/subscriptions/{subscription_id}/program/download-url").hasRole("ATHLETE")

@@ -157,6 +157,7 @@ For unlocked plan structural edits, use PATCH's `includes: [{code}]`, `fields: [
 | S57 | `GET /api/v1/coaches/me/subscriptions/{subscriptionId}` | COACH; subscription progress summary |
 | S58 | `PATCH /api/v1/coaches/me/subscriptions/{subscriptionId}` | COACH; manual term only; `{amount,description}`; empty description clears note |
 | S59 | `PATCH /api/v1/coaches/me/subscriptions/{subscriptionId}/cancel` | COACH; manual term only; repeat safe |
+| S87 | `DELETE /api/v1/coaches/me/subscriptions/{subscriptionId}` | COACH; soft-delete purchased or manual term; 204; repeat safe |
 | **S60** | `GET /api/v1/coaches/me/athletes/{athleteId}/programs/latest` | **COACH; latest published program and current file IDs** |
 | A01 | `POST /api/v1/users/me/plans/{planId}/purchase` | ATHLETE; `{idempotencyKey}` or Idempotency-Key header → `{orderId}` |
 | A02/A03 | `GET /api/v1/users/me/subscriptions` | ATHLETE; page, `active=true` by default, false for expired/cancelled → subscription page |
@@ -176,6 +177,10 @@ For unlocked plan structural edits, use PATCH's `includes: [{code}]`, `fields: [
 
 S55 requires planId, assessmentRequired, idempotencyKey. startsAt defaults to now; durationDays (1–365) and nonnegative amount default to the plan quote. Description is optional (max 2000 characters). Generate a fresh UUID per new enrollment or purchase; reuse the original body and UUID when retrying, including after a timeout. Site checkout blocks new payable orders if assessment is disabled or a valid scope cannot be captured; existing bound order IDs can be replayed.
 
+S55 rejects a new assignment with `409 SUBSCRIPTION_OVERLAP` when this roster entry or its linked account already has an active subscription to the same plan, or the requested dates overlap an active/scheduled term. Both purchased and manually assigned terms count. Other plans remain independent.
+
+S87 accepts no body and returns HTTP 204 with no response body. Only the owning coach can delete; foreign or unknown IDs return 404. Legacy pending-payment terms return 409 `SUBSCRIPTION_PAYMENT_PENDING`. A removed subscription disappears from both coaches' and athletes' active/past lists, dashboard counts and latest-program lookup; all subscription-specific access returns 404. Its purchase, assessment, file and dynamic revision records are preserved. No refund or Storage deletion is performed. Already issued signed links remain valid until their existing expiry. New checkout/assignment must use a fresh idempotency key; old assignment key returns 409 `SUBSCRIPTION_DELETED`. Settlement replays for the original purchase do not restore access.
+
 ### Coach progress response (S46, S55–S59)
 
 - Identity: `subscription_id, athlete_id, athlete_display_name, roster_athlete_id, account_linked, plan_id, plan_title, source`.
@@ -192,7 +197,7 @@ Authorization: Bearer <coach_access_token>
 ```
 
 - `athleteId` is the coach's **roster ID**, not a user account ID. An accountless athlete is supported.
-- Returns the latest successful publication by the authenticated coach (publication time descending; subscription ID descending on ties). Published expired/cancelled terms remain eligible for history; unpublished terms are ignored. Both manual and purchased subscriptions are considered.
+- Returns the latest successful publication by the authenticated coach (publication time descending; subscription ID descending on ties). Published expired/cancelled terms remain eligible for history unless soft-deleted; unpublished terms are ignored. Both manual and purchased subscriptions are considered.
 - Returns the normal coach progress summary and **all current published service/file pairs (possibly created at different revisions, including partial delivery)**. No Storage call, signed link, cloned program, or assessment answers. Read the file catalog (S50) for names/metadata, and S51 for permitted previews.
 - An owned roster with no published history returns 200 with `data: null`. Unknown/foreign roster → 404 `NOT_FOUND`; invalid role → 403. The response is non-cacheable.
 
@@ -222,7 +227,7 @@ Example success `data` (program fields abbreviated; the actual response uses the
 }
 ```
 
-**Enrollment and checkout errors:** 400 `INVALID_SUBSCRIPTION_PERIOD`; 409 `ASSIGNMENT_KEY_REUSED, SUBSCRIPTION_OVERLAP, PLAN_SERVICES_MISSING, PLAN_ARCHIVED, PLAN_INACTIVE, NOT_COACH_ASSIGNED, SUBSCRIPTION_CLOSED, PURCHASE_KEY_REUSED, PLAN_PURCHASE_ALREADY_OPEN, ASSESSMENT_DISABLED, ASSESSMENT_SCOPE_UNAVAILABLE, ORDER_PRECONDITION, ORDER_QUOTE_CONFLICT`; 502 `ORDER_INVALID_RESPONSE`; 503 `ORDER_UNAVAILABLE`. Retry Order creation with the same key; do not recreate a term blindly.
+**Enrollment and checkout errors:** 400 `INVALID_SUBSCRIPTION_PERIOD`; 409 `ASSIGNMENT_KEY_REUSED, SUBSCRIPTION_OVERLAP, SUBSCRIPTION_DELETED, SUBSCRIPTION_PAYMENT_PENDING, PLAN_SERVICES_MISSING, PLAN_ARCHIVED, PLAN_INACTIVE, NOT_COACH_ASSIGNED, SUBSCRIPTION_CLOSED, PURCHASE_KEY_REUSED, PLAN_PURCHASE_ALREADY_OPEN, ASSESSMENT_DISABLED, ASSESSMENT_SCOPE_UNAVAILABLE, ORDER_PRECONDITION, ORDER_QUOTE_CONFLICT`; 502 `ORDER_INVALID_RESPONSE`; 503 `ORDER_UNAVAILABLE`. Retry Order creation with the same key; do not recreate a term blindly.
 
 ## 6. Assessment
 
@@ -387,6 +392,6 @@ Example error envelope uses `success:false`, `code:"PROGRAM_DRAFT_REQUIRED"`, `m
 
 - Apply Flyway V31 on startup to upgrade the delivery and file catalog views and index. No endpoint or payload-shape change. Earlier migrations V28–V30 are unchanged.
 - Enable `APP_ASSESSMENT_ENABLED=true` for new site purchases / manual assessment terms. Enable `PROGRAM_UPLOAD_ENABLED=true` for personal/shared upload. Configure trusted Storage and Order access; use disposable plans and users for destructive tests.
-- Open `api-collection/service` in Bruno. Use its `.env.example`. Set `USER_BEARER_TOKEN` to the required role; `USER_PURCHASE_PLAN_ID, USER_PURCHASE_KEY` for checkout; `USER_ROSTER_ATHLETE_ID, USER_ASSIGNMENT_KEY` for enrollment and S60; `USER_SHARED_PLAN_ID, USER_SHARED_FILE_ID, USER_PROGRAM_SUBSCRIPTION_ID` for delivery. Select each service/file in folder variables. Set explicit discard/detach/cancel IDs before destructive operations.
+- Open `api-collection/service` in Bruno. Use its `.env.example`. Set `USER_BEARER_TOKEN` to the required role; `USER_PURCHASE_PLAN_ID, USER_PURCHASE_KEY` for checkout; `USER_ROSTER_ATHLETE_ID, USER_ASSIGNMENT_KEY` for enrollment and S60; `USER_SHARED_PLAN_ID, USER_SHARED_FILE_ID, USER_PROGRAM_SUBSCRIPTION_ID` for delivery. Select each service/file in folder variables. Set explicit discard/detach/cancel/delete IDs before destructive operations (`USER_DELETE_SUBSCRIPTION_ID` for S87).
 - S60 was tested for no history, unlinked athlete, multi-coach isolation, latest revision, expired history and invalid access, with no Storage calls. Incremental-delivery MVC/H2 tests cover first partial publication, completion, single-service replacement, retries, history, latest files, download access and dashboard filters. Real PostgreSQL/Docker end-to-end testing remains required in a suitable environment.
 

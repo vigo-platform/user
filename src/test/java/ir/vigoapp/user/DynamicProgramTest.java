@@ -41,6 +41,9 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -106,6 +109,7 @@ class DynamicProgramTest {
     @MockitoBean ProgramFileStorageEvidence evidence;
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate db;
+    @Autowired tools.jackson.databind.ObjectMapper catalogJson;
 
     @BeforeAll
     void schema() throws Exception {
@@ -186,6 +190,46 @@ class DynamicProgramTest {
     private static String publishBody(int expectedRevision, int draftVersion, String kindsJson) {
         return "{\"expected_revision\":" + expectedRevision + ",\"draft_version\":" + draftVersion
                 + ",\"kinds\":" + kindsJson + "}";
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void deletedSubscriptionHidesDynamicProgramButPreservesSnapshot() throws Exception {
+        var account = new ir.vigoapp.user.entity.UserAccount();
+        account.setId(1L);
+        account.setRole(ir.vigoapp.user.domain.Role.COACH);
+        var profile = new ir.vigoapp.user.entity.CoachProfile();
+        profile.setUser(account);
+        profile.setUserId(1L);
+        profile.setStatus(ir.vigoapp.user.domain.CoachStatus.APPROVED);
+        when(coaches.findByUserId(1L)).thenReturn(java.util.Optional.of(profile));
+        db.update("""
+                insert into plan_subscriptions(id,coach_id,plan_id,athlete_id,status,starts_at,ends_at,created_at)
+                values (190,1,3,2,'ACTIVE',dateadd(day,-1,now()),dateadd(day,1,now()),now())
+                """);
+        var coach = user("1").roles("COACH");
+        var athlete = user("2").roles("ATHLETE");
+        String term = COACH + "/190";
+        String program = term + "/program";
+        mvc.perform(put(program + "/draft").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(0, null, WORKOUT_ONLY))).andExpect(status().isOk());
+        mvc.perform(post(program + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(0, 1))).andExpect(status().isCreated());
+        mvc.perform(get(MINE + "/190/program").with(athlete)).andExpect(status().isOk());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete(term).with(coach))
+                .andExpect(status().isNoContent());
+        for (String path : List.of(program, program + "/draft", program + "/revisions", program + "/revisions/1")) {
+            mvc.perform(get(path).with(coach)).andExpect(status().isNotFound());
+        }
+        mvc.perform(get(MINE + "/190/program").with(athlete)).andExpect(status().isNotFound());
+        mvc.perform(put(program + "/draft").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(1, null, WORKOUT_ONLY))).andExpect(status().isNotFound());
+        mvc.perform(post(program + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(1, 1))).andExpect(status().isNotFound());
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject(
+                "select count(*) from subscription_program_revisions where subscription_id=190", Long.class)).isOne();
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject(
+                "select count(*) from subscription_program_drafts where subscription_id=190", Long.class)).isOne();
     }
 
     @Test
@@ -842,6 +886,192 @@ class DynamicProgramTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalElements").value(1))
                 .andExpect(jsonPath("$.data.content[0].id").value(3001));
+    }
+
+    private static final String PERSONAL_EXERCISE = """
+            {"name":"Personal move","name_fa":"حرکت اختصاصی","category":"CORE","description":"Original"}
+            """;
+    private static final String PERSONAL_FOOD = """
+            {"name_fa":"Personal food","category":"OTHER","serving_label":"100 g","serving_grams":100,
+             "kcal":120.5,"protein_g":4,"carb_g":20,"fat_g":2.7,"fiber_g":1}
+            """;
+    private static final String PERSONAL_SUPPLEMENT = """
+            {"name_fa":"Personal supplement","category":"OTHER","default_unit":"CAPSULE","default_note":"Original"}
+            """;
+
+    private long createPersonal(String type, String request, String coachId) throws Exception {
+        var result = mvc.perform(post(CATALOG + "/" + type).with(user(coachId).roles("COACH"))
+                        .contentType(MediaType.APPLICATION_JSON).content(request))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Cache-Control", containsString("no-store")))
+                .andExpect(jsonPath("$.data.owner").value("OWN"))
+                .andExpect(jsonPath("$.data.scope").value("COACH"))
+                .andReturn();
+        return catalogJson.readTree(result.getResponse().getContentAsString()).path("data").path("id").longValue();
+    }
+
+    @Test
+    void personalCatalogueLifecycleIsOwnerScopedAndSoftDeletedForAllKinds() throws Exception {
+        record Example(String path, String table, String request, String nameField, String name,
+                       String patchBody, String changedField, Object changedValue, long globalId) {}
+        var examples = List.of(
+                new Example("exercises", "exercise_catalog", PERSONAL_EXERCISE, "name", "Personal move",
+                        "{\"description\":null}", "description", null, 1001),
+                new Example("foods", "food_catalog", PERSONAL_FOOD, "name_fa", "Personal food",
+                        "{\"kcal\":130.5,\"fiber_g\":null}", "kcal", 130.5, 2001),
+                new Example("supplements", "supplement_catalog", PERSONAL_SUPPLEMENT, "name_fa", "Personal supplement",
+                        "{\"default_note\":null}", "default_note", null, 3001));
+        var coach = user("1").roles("COACH");
+        var foreign = user("3").roles("COACH");
+
+        for (var ex : examples) {
+            String url = CATALOG + "/" + ex.path();
+            long id = createPersonal(ex.path(), ex.request(), "1");
+            long otherId = createPersonal(ex.path(), ex.request(), "3"); // same name, different coach
+            String own = url + "/" + id;
+            assertThat(db.queryForObject("select coach_id from " + ex.table() + " where id=?", Long.class, id)).isEqualTo(1L);
+            mvc.perform(get(url).param("q", ex.name()).with(coach))
+                    .andExpect(jsonPath("$.data.content[*].id", contains((int) id)));
+            mvc.perform(get(url).param("q", ex.name()).with(foreign))
+                    .andExpect(jsonPath("$.data.content[*].id", contains((int) otherId)));
+            // Duplicate active name, including case variants, is a conflict rather than a server error.
+            mvc.perform(post(url).with(coach).contentType(MediaType.APPLICATION_JSON)
+                            .content(ex.request().replace(ex.name(), ex.name().toUpperCase(java.util.Locale.ROOT))))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CATALOG_NAME_CONFLICT"));
+            long another = createPersonal(ex.path(), ex.request().replace(ex.name(), ex.name() + " second"), "1");
+            mvc.perform(patch(url + "/" + another).with(coach).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"" + ex.nameField() + "\":\"" + ex.name() + "\"}"))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CATALOG_NAME_CONFLICT"));
+            mvc.perform(delete(url + "/" + another).with(coach)).andExpect(status().isOk());
+
+            for (long inaccessible : List.of(ex.globalId(), otherId, 999999L)) {
+                mvc.perform(patch(url + "/" + inaccessible).with(coach).contentType(MediaType.APPLICATION_JSON).content(ex.patchBody()))
+                        .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("NOT_FOUND"));
+                mvc.perform(delete(url + "/" + inaccessible).with(coach)).andExpect(status().isNotFound());
+            }
+            var changed = mvc.perform(patch(own).with(coach).contentType(MediaType.APPLICATION_JSON).content(ex.patchBody()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data." + ex.nameField()).value(ex.name()))
+                    .andExpect(jsonPath("$.data.id").value(id))
+                    .andExpect(jsonPath("$.data.owner").value("OWN"));
+            if (ex.changedValue() == null) changed.andExpect(jsonPath("$.data." + ex.changedField()).value(org.hamcrest.Matchers.nullValue()));
+            else changed.andExpect(jsonPath("$.data." + ex.changedField()).value(ex.changedValue()));
+            mvc.perform(delete(own).with(coach)).andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control", containsString("no-store")))
+                    .andExpect(jsonPath("$.data").value(org.hamcrest.Matchers.nullValue()));
+            assertThat(db.queryForObject("select is_active from " + ex.table() + " where id=?", Boolean.class, id)).isFalse();
+            mvc.perform(get(url).param("q", ex.name()).with(coach))
+                    .andExpect(jsonPath("$.data.totalElements").value(0));
+            mvc.perform(patch(own).with(coach).contentType(MediaType.APPLICATION_JSON).content(ex.patchBody()))
+                    .andExpect(status().isNotFound());
+            mvc.perform(delete(own).with(coach)).andExpect(status().isNotFound());
+            long recreated = createPersonal(ex.path(), ex.request(), "1");
+            assertThat(recreated).isNotEqualTo(id);
+            assertThat(db.queryForObject("select is_active from " + ex.table() + " where id=?", Boolean.class, id)).isFalse();
+            assertThat(db.queryForObject("select is_active from " + ex.table() + " where id=?", Boolean.class, otherId)).isTrue();
+            assertThat(db.queryForObject("select is_active from " + ex.table() + " where id=?", Boolean.class, ex.globalId())).isTrue();
+            mvc.perform(delete(url + "/" + recreated).with(coach)).andExpect(status().isOk());
+            mvc.perform(delete(url + "/" + otherId).with(foreign)).andExpect(status().isOk());
+        }
+    }
+
+    @Test
+    void personalCatalogueRejectsUnauthorizedAndInvalidWrites() throws Exception {
+        var coach = user("1").roles("COACH");
+        for (String type : List.of("exercises", "foods", "supplements")) {
+            String url = CATALOG + "/" + type;
+            mvc.perform(post(url).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnauthorized());
+            mvc.perform(patch(url + "/1").contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isUnauthorized());
+            mvc.perform(delete(url + "/1")).andExpect(status().isUnauthorized());
+            for (String role : List.of("ATHLETE", "ADMIN")) {
+                var denied = user("2").roles(role);
+                mvc.perform(post(url).with(denied).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
+                mvc.perform(patch(url + "/1").with(denied).contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
+                mvc.perform(delete(url + "/1").with(denied)).andExpect(status().isForbidden());
+            }
+            for (String body : List.of("{}", "[]", "null", "{", "{} {}", "{\"scope\":\"GLOBAL\"}", "{\"coach_id\":3}",
+                    "{\"is_active\":true}", "{\"owner\":\"OWN\"}", "{\"id\":1}", "{\"name_fa\":\"a\",\"name_fa\":\"b\"}")) {
+                mvc.perform(post(url).with(coach).contentType(MediaType.APPLICATION_JSON).content(body))
+                        .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+                mvc.perform(patch(url + "/1").with(coach).contentType(MediaType.APPLICATION_JSON).content(body))
+                        .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+            }
+            mvc.perform(delete(url + "/0").with(coach)).andExpect(status().isBadRequest());
+        }
+        for (String body : List.of(
+                "{\"name\":\" \",\"category\":\"CORE\"}",
+                "{\"name\":12,\"category\":\"CORE\"}",
+                "{\"name\":\"abc\",\"category\":\"INVALID\"}",
+                "{\"name\":\"abc\",\"category\":\"CORE\",\"equipment_level\":null}",
+                "{\"name\":\"" + "x".repeat(121) + "\",\"category\":\"CORE\"}",
+                "{\"name\":\"" + "x".repeat(8200) + "\",\"category\":\"CORE\"}")) {
+            mvc.perform(post(CATALOG + "/exercises").with(coach).contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        for (String body : List.of(
+                PERSONAL_FOOD.replace("120.5", "-1"),
+                PERSONAL_FOOD.replace("120.5", "120.51"),
+                PERSONAL_FOOD.replace("120.5", "1000000"),
+                PERSONAL_FOOD.replace("120.5", "\"120.5\""),
+                PERSONAL_FOOD.replace("\"serving_grams\":100", "\"serving_grams\":0"),
+                PERSONAL_FOOD.replace("\"protein_g\":4", "\"protein_g\":null"))) {
+            mvc.perform(post(CATALOG + "/foods").with(coach).contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(post(CATALOG + "/supplements").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(PERSONAL_SUPPLEMENT.replace("CAPSULE", "INVALID")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void publishedProgramKeepsAllPersonalItemsAndMacrosAfterCatalogueChanges() throws Exception {
+        var coach = user("1").roles("COACH");
+        var athlete = user("2").roles("ATHLETE");
+        db.execute("""
+                insert into plan_subscriptions (id,coach_id,plan_id,athlete_id,order_id,status,starts_at,ends_at,created_at)
+                values (31,1,3,2,211,'ACTIVE',dateadd('HOUR',-1,now()),dateadd('DAY',1,now()),now());
+                insert into plan_purchases values (2110,1,2,3,31,211);
+                insert into plan_purchase_assessment_scopes values (2110,1,'["WORKOUT","NUTRITION","SUPPLEMENT"]',null);
+                insert into subscription_assessments (subscription_id, submitted_at, revision) values (31,now(),1);
+                """);
+        long exercise = createPersonal("exercises", PERSONAL_EXERCISE, "1");
+        long food = createPersonal("foods", PERSONAL_FOOD, "1");
+        long supplement = createPersonal("supplements", PERSONAL_SUPPLEMENT, "1");
+        String draft = ALL_KINDS.replace("\"exercise_id\": 1001", "\"exercise_id\": " + exercise)
+                .replace("\"food_id\": 2001", "\"food_id\": " + food)
+                .replace("\"supplement_id\": 3001", "\"supplement_id\": " + supplement);
+        String base = COACH + "/31/program";
+        String athleteUrl = MINE + "/31/program";
+        mvc.perform(put(base + "/draft").with(coach).contentType(MediaType.APPLICATION_JSON).content(body(0, 1, draft)))
+                .andExpect(status().isOk());
+        mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON).content(publishBody(0, 1)))
+                .andExpect(status().isCreated());
+        var before = mvc.perform(get(athleteUrl).with(athlete))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content.workout.days[0].exercises[0].exercise.id").value(exercise))
+                .andExpect(jsonPath("$.data.content.workout.days[0].exercises[0].exercise.name").value("Personal move"))
+                .andExpect(jsonPath("$.data.content.nutrition.days[0].meals[0].items[0].food.id").value(food))
+                .andExpect(jsonPath("$.data.content.nutrition.days[0].meals[0].items[0].kcal").value(241.0))
+                .andExpect(jsonPath("$.data.content.supplement.items[0].supplement.id").value(supplement))
+                .andReturn();
+
+        for (var entry : java.util.Map.of("exercises", exercise, "foods", food, "supplements", supplement).entrySet()) {
+            String item = CATALOG + "/" + entry.getKey() + "/" + entry.getValue();
+            String change = switch (entry.getKey()) {
+                case "exercises" -> "{\"name\":\"Renamed move\"}";
+                case "foods" -> "{\"name_fa\":\"Renamed food\",\"kcal\":999}";
+                default -> "{\"name_fa\":\"Renamed supplement\"}";
+            };
+            mvc.perform(patch(item).with(coach).contentType(MediaType.APPLICATION_JSON).content(change)).andExpect(status().isOk());
+            mvc.perform(delete(item).with(coach)).andExpect(status().isOk());
+        }
+        var after = mvc.perform(get(athleteUrl).with(athlete)).andExpect(status().isOk()).andReturn();
+        assertThat(catalogJson.readTree(after.getResponse().getContentAsString()).get("data"))
+                .isEqualTo(catalogJson.readTree(before.getResponse().getContentAsString()).get("data"));
+        mvc.perform(get(base + "/draft").with(coach)).andExpect(status().isOk()); // draft references remain stored
+        mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON).content(publishBody(1, 1)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.data.issues[*].code", org.hamcrest.Matchers.hasItem("CATALOG_ITEM_NOT_FOUND")));
     }
 
     @Test

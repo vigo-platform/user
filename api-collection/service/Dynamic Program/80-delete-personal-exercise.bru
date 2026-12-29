@@ -1,0 +1,35 @@
+meta {
+  name: 80 Delete personal exercise
+  type: http
+  seq: 20
+}
+
+delete {
+  url: {{base_url}}/api/v1/program-catalog/exercises/{{personal_exercise_id}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:pre-request {
+  if (!bru.getVar("personal_exercise_id")) throw new Error("Run the create personal exercise request first.");
+}
+
+tests {
+  test("Delete personal exercise", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data).to.equal(null);
+  });
+}
+
+docs {
+  Soft delete only (is_active=false). Item disappears from catalogue searches;
+  already published program snapshots remain unchanged. GLOBAL, foreign, inactive,
+  missing and previously deleted items return 404 NOT_FOUND.
+}

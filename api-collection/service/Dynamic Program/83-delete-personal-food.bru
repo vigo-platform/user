@@ -1,0 +1,35 @@
+meta {
+  name: 83 Delete personal food
+  type: http
+  seq: 23
+}
+
+delete {
+  url: {{base_url}}/api/v1/program-catalog/foods/{{personal_food_id}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:pre-request {
+  if (!bru.getVar("personal_food_id")) throw new Error("Run the create personal food request first.");
+}
+
+tests {
+  test("Delete personal food", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data).to.equal(null);
+  });
+}
+
+docs {
+  Soft delete only (is_active=false). Item disappears from catalogue searches;
+  already published program snapshots remain unchanged. GLOBAL, foreign, inactive,
+  missing and previously deleted items return 404 NOT_FOUND.
+}

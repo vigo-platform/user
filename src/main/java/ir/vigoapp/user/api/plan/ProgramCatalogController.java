@@ -7,41 +7,61 @@ import ir.vigoapp.user.dto.plan.DynamicProgram.FoodItem;
 import ir.vigoapp.user.dto.plan.DynamicProgram.Issue;
 import ir.vigoapp.user.dto.plan.DynamicProgram.SupplementItemView;
 import ir.vigoapp.user.repository.ProgramCatalogRepository;
+import ir.vigoapp.user.repository.ProgramCatalogRepository.Kind;
+import ir.vigoapp.user.service.plan.dynamic.ProgramCatalogService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.constraints.Positive;
 import ir.vigoapp.user.service.plan.dynamic.ProgramProblem;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectReader;
+
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Read-only catalogue for the builder: GLOBAL rows plus the calling coach's own items. */
+/** Builder catalogue reads (GLOBAL + OWN) and personal item mutations (OWN only). */
 @RestController
 @RequestMapping("/api/v1/program-catalog")
 @ConditionalOnProperty(name = "app.dynamic-program.enabled", havingValue = "true")
 public class ProgramCatalogController {
     public static final String BASE = "/api/v1/program-catalog";
-    private static final Set<String> EXERCISE_CATEGORIES = Set.of("STRENGTH", "CARDIO", "MOBILITY", "CORE", "FLEXIBILITY", "PLYOMETRIC");
-    private static final Set<String> EQUIPMENT_LEVELS = Set.of("NONE", "BASIC", "ADVANCED", "GYM");
-    private static final Set<String> FOOD_CATEGORIES = Set.of("PROTEIN", "CARBOHYDRATE", "FAT", "VEGETABLE", "FRUIT",
-            "DAIRY", "LEGUME", "GRAIN", "BEVERAGE", "OTHER");
-    private static final Set<String> SUPPLEMENT_CATEGORIES = Set.of("PROTEIN", "CREATINE", "VITAMIN", "MINERAL",
-            "OMEGA", "AMINO_ACID", "PRE_WORKOUT", "OTHER");
     private static final int MAX_QUERY_LENGTH = 120;
     private static final int MAX_PAGE_SIZE = 100;
 
+    private static final int MAX_BODY_BYTES = 8192;
     private final ProgramCatalogRepository catalog;
+    private final ProgramCatalogService management;
+    private final ObjectReader bodyReader;
 
-    public ProgramCatalogController(ProgramCatalogRepository catalog) {
+    public ProgramCatalogController(ProgramCatalogRepository catalog, ProgramCatalogService management, ObjectMapper json) {
         this.catalog = catalog;
+        this.management = management;
+        this.bodyReader = json.readerFor(JsonNode.class)
+                .with(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
     }
 
     @GetMapping("/exercises")
@@ -53,8 +73,8 @@ public class ProgramCatalogController {
             @RequestParam(defaultValue = "20") int size) {
         var issues = new ArrayList<Issue>();
         String query = query(q, issues);
-        choice(category, EXERCISE_CATEGORIES, "category", issues);
-        choice(equipmentLevel, EQUIPMENT_LEVELS, "equipment_level", issues);
+        choice(category, ProgramCatalogService.EXERCISE_CATEGORIES, "category", issues);
+        choice(equipmentLevel, ProgramCatalogService.EQUIPMENT_LEVELS, "equipment_level", issues);
         paging(page, size, issues);
         fail(issues);
         return ok(catalog.searchExercises(actor(auth), query, category, equipmentLevel, page, size));
@@ -68,7 +88,7 @@ public class ProgramCatalogController {
             @RequestParam(defaultValue = "20") int size) {
         var issues = new ArrayList<Issue>();
         String query = query(q, issues);
-        choice(category, FOOD_CATEGORIES, "category", issues);
+        choice(category, ProgramCatalogService.FOOD_CATEGORIES, "category", issues);
         paging(page, size, issues);
         fail(issues);
         return ok(catalog.searchFoods(actor(auth), query, category, page, size));
@@ -82,10 +102,81 @@ public class ProgramCatalogController {
             @RequestParam(defaultValue = "20") int size) {
         var issues = new ArrayList<Issue>();
         String query = query(q, issues);
-        choice(category, SUPPLEMENT_CATEGORIES, "category", issues);
+        choice(category, ProgramCatalogService.SUPPLEMENT_CATEGORIES, "category", issues);
         paging(page, size, issues);
         fail(issues);
         return ok(catalog.searchSupplements(actor(auth), query, category, page, size));
+    }
+
+    @PostMapping("/exercises")
+    public ResponseEntity<Envelope<Object>> createExercise(Authentication auth, HttpServletRequest request) {
+        return created(management.create(Kind.EXERCISE, actor(auth), readBody(request)));
+    }
+
+    @PatchMapping("/exercises/{id}")
+    public ResponseEntity<Envelope<Object>> patchExercise(Authentication auth, @PathVariable("id") @Positive long id,
+                                                          HttpServletRequest request) {
+        return ok(management.patch(Kind.EXERCISE, actor(auth), id, readBody(request)));
+    }
+
+    @DeleteMapping("/exercises/{id}")
+    public ResponseEntity<Envelope<Void>> deleteExercise(Authentication auth, @PathVariable("id") @Positive long id) {
+        management.delete(Kind.EXERCISE, actor(auth), id);
+        return ok(null);
+    }
+
+    @PostMapping("/foods")
+    public ResponseEntity<Envelope<Object>> createFood(Authentication auth, HttpServletRequest request) {
+        return created(management.create(Kind.FOOD, actor(auth), readBody(request)));
+    }
+
+    @PatchMapping("/foods/{id}")
+    public ResponseEntity<Envelope<Object>> patchFood(Authentication auth, @PathVariable("id") @Positive long id,
+                                                          HttpServletRequest request) {
+        return ok(management.patch(Kind.FOOD, actor(auth), id, readBody(request)));
+    }
+
+    @DeleteMapping("/foods/{id}")
+    public ResponseEntity<Envelope<Void>> deleteFood(Authentication auth, @PathVariable("id") @Positive long id) {
+        management.delete(Kind.FOOD, actor(auth), id);
+        return ok(null);
+    }
+
+    @PostMapping("/supplements")
+    public ResponseEntity<Envelope<Object>> createSupplement(Authentication auth, HttpServletRequest request) {
+        return created(management.create(Kind.SUPPLEMENT, actor(auth), readBody(request)));
+    }
+
+    @PatchMapping("/supplements/{id}")
+    public ResponseEntity<Envelope<Object>> patchSupplement(Authentication auth, @PathVariable("id") @Positive long id,
+                                                          HttpServletRequest request) {
+        return ok(management.patch(Kind.SUPPLEMENT, actor(auth), id, readBody(request)));
+    }
+
+    @DeleteMapping("/supplements/{id}")
+    public ResponseEntity<Envelope<Void>> deleteSupplement(Authentication auth, @PathVariable("id") @Positive long id) {
+        management.delete(Kind.SUPPLEMENT, actor(auth), id);
+        return ok(null);
+    }
+
+    private JsonNode readBody(HttpServletRequest request) {
+        try {
+            String contentType = request.getContentType();
+            if (contentType == null || !MediaType.APPLICATION_JSON.includes(MediaType.parseMediaType(contentType))) {
+                throw ProgramProblem.validation(List.of(new Issue("body", "INVALID_FORMAT")));
+            }
+            byte[] bytes = request.getInputStream().readNBytes(MAX_BODY_BYTES + 1);
+            if (bytes.length > MAX_BODY_BYTES) {
+                throw ProgramProblem.validation(List.of(new Issue("body", "TOO_LONG")));
+            }
+            return bodyReader.readValue(bytes);
+        } catch (IOException | JacksonException | IllegalArgumentException unreadable) {
+            throw ProgramProblem.validation(List.of(new Issue("body", "INVALID_FORMAT")));
+        }
+    }
+
+    private static ResponseEntity<Envelope<Object>> created(Object data) {
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(Envelope.ok(data));
     }
 
     private static void paging(int page, int size, List<Issue> issues) {

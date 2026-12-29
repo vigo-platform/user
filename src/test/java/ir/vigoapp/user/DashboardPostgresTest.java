@@ -55,6 +55,10 @@ class DashboardPostgresTest {
             Flyway.configure().dataSource(source).target("35").load().migrate();
             assertThat(db.queryForList(statuses)).isEqualTo(before);
             assertThat(db.queryForList(current)).isEqualTo(deliveries);
+            Flyway.configure().dataSource(source).target("37").load().migrate();
+            assertThat(db.queryForList(statuses)).isEqualTo(before);
+            assertThat(db.queryForList(current)).isEqualTo(deliveries);
+
 
             // Include substantial unrelated history, as on a shared deployment.
             db.execute("""
@@ -82,6 +86,13 @@ class DashboardPostgresTest {
             assertThat(athlete.actions().pendingAssessments()).isOne();
             assertThat(athlete.actions().pendingPrograms()).isEqualTo(2);
             assertThat(dashboard.recentPrograms(2, at)).hasSize(3);
+            db.update("UPDATE plan_subscriptions SET status='CANCELLED', deleted_at=now() WHERE id IN (1,5)");
+            assertThat(dashboard.coachStats(1, at, soon).activeSubscriptions()).isEqualTo(3);
+            assertThat(dashboard.athleteStats(2, at, soon).stats().activeSubscriptions()).isEqualTo(3);
+            assertThat(dashboard.athleteStats(2, at, soon).actions().pendingAssessments()).isZero();
+            assertThat(dashboard.recentPrograms(2, at)).hasSize(2);
+            assertThat(db.queryForList(current)).containsAll(deliveries);
+
         }
     }
 }

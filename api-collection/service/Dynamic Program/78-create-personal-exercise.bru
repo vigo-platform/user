@@ -1,0 +1,47 @@
+meta {
+  name: 78 Create personal exercise
+  type: http
+  seq: 18
+}
+
+post {
+  url: {{base_url}}/api/v1/program-catalog/exercises
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+body:json {
+  {
+    "name": "Bruno personal exercise",
+    "name_fa": "حرکت اختصاصی برونو",
+    "category": "STRENGTH",
+    "muscle_group": "Back",
+    "equipment_level": "BASIC",
+    "description": "Personal catalogue example"
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201) bru.setVar("personal_exercise_id", String(res.getBody().data.id));
+}
+
+tests {
+  test("Create personal exercise", function () {
+    expect(res.getStatus()).to.equal(201);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.id).to.be.a("number");
+    expect(data.scope).to.equal("COACH");
+    expect(data.owner).to.equal("OWN");
+  });
+}
+
+docs {
+  Creates an active personal item. Identity is derived from the COACH token.
+  Active duplicate names in the same personal catalogue return 409 CATALOG_NAME_CONFLICT.
+}

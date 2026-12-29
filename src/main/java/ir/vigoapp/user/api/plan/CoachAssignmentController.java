@@ -65,5 +65,11 @@ public class CoachAssignmentController {
         return Envelope.ok(assignments.cancel(id(actor), subscriptionId));
     }
 
+    @DeleteMapping("/subscriptions/{subscriptionId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(Authentication actor, @Positive @PathVariable long subscriptionId) {
+        assignments.delete(id(actor), subscriptionId);
+    }
+
     private static long id(Authentication actor) { return Long.parseLong(actor.getName()); }
 }

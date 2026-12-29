@@ -42,7 +42,7 @@ public class SubscriptionAssessmentService {
         // after acquiring this lock sees the latest committed revision.
         var coachIds = db.queryForList("""
                 SELECT coach_id FROM plan_subscriptions
-                WHERE id = ? AND athlete_id = ? FOR UPDATE
+                WHERE id = ? AND athlete_id = ? AND deleted_at IS NULL FOR UPDATE
                 """, Long.class, id, actor);
         if (coachIds.isEmpty()) throw notFound();
         var current = load(actor, id, false);
@@ -91,7 +91,7 @@ public class SubscriptionAssessmentService {
                    (scope.purchase_id = p.id AND s.roster_athlete_id IS NULL)
                    OR (scope.subscription_id = s.id AND s.roster_athlete_id IS NOT NULL AND s.assessment_required)
               LEFT JOIN subscription_assessments a ON a.subscription_id = s.id
-             WHERE s.id = ?
+             WHERE s.id = ? AND s.deleted_at IS NULL
             """;
     private static final String ATHLETE = " AND s.athlete_id = ?";
     private static final String COACH = """

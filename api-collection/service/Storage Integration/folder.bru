@@ -7,6 +7,7 @@ vars:pre-request {
   coach_id: 10
   roster_athlete_id: {{process.env.USER_ROSTER_ATHLETE_ID}}
   assignment_key: {{process.env.USER_ASSIGNMENT_KEY}}
+  delete_subscription_id: {{process.env.USER_DELETE_SUBSCRIPTION_ID}}
   cancel_subscription_id: {{process.env.USER_CANCEL_SUBSCRIPTION_ID}}
   program_service: WORKOUT
   plan_id: {{process.env.USER_SHARED_PLAN_ID}}
@@ -36,5 +37,5 @@ docs {
   one service. Repeat 57 and 47 for replacement. The shared guide (53) is optional.
   To resume a draft, copy the service and file_id pairs from 50 into program_files
   as a JSON array in runtime variables after selecting a subscription in 57.
-  52, 54 and 59 require explicit, separate target IDs. Never commit tokens.
+  52, 54, 59 and S87 require explicit, separate target IDs. Never commit tokens.
 }

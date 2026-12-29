@@ -54,7 +54,7 @@ request.
 | Request | Result |
 | --- | --- |
 | `GET /api/v1/users/me/subscriptions` or `?active=true` | Started subscriptions that have yet to expire. |
-| `GET /api/v1/users/me/subscriptions?active=false` | Expired and cancelled subscriptions, including those for archived plans. |
+| `GET /api/v1/users/me/subscriptions?active=false` | Expired and cancelled subscriptions, including those for archived plans; soft-deleted subscriptions are excluded. |
 
 Archiving a plan preserves an existing subscription's access window. The
 `planArchived` response field indicates the current catalog state. Lists are
@@ -131,3 +131,5 @@ Open **Athlete Checkout and Subscriptions** in the [User Bruno collection](../ap
 and select `Local.example`. Set `USER_BEARER_TOKEN`, `USER_PURCHASE_PLAN_ID`
 and `USER_PURCHASE_KEY` in the collection's local `.env`. Run **Start Plan Purchase**.
 Use the two list requests to verify the default active view and the past view.
+
+Coach soft-deletion (S87) retains the purchase and order association, removes the subscription from both active and past lists, and allows a fresh checkout with a new idempotency key if the plan is still purchasable. Replaying settlement for the original order is a no-op; no refund is initiated.

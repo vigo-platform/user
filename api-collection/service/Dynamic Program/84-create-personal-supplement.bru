@@ -1,0 +1,46 @@
+meta {
+  name: 84 Create personal supplement
+  type: http
+  seq: 24
+}
+
+post {
+  url: {{base_url}}/api/v1/program-catalog/supplements
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+body:json {
+  {
+    "name_fa": "مکمل اختصاصی برونو",
+    "name_en": "Bruno personal supplement",
+    "category": "OTHER",
+    "default_unit": "CAPSULE",
+    "default_note": "Example label"
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201) bru.setVar("personal_supplement_id", String(res.getBody().data.id));
+}
+
+tests {
+  test("Create personal supplement", function () {
+    expect(res.getStatus()).to.equal(201);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.id).to.be.a("number");
+    expect(data.scope).to.equal("COACH");
+    expect(data.owner).to.equal("OWN");
+  });
+}
+
+docs {
+  Creates an active personal item. Identity is derived from the COACH token.
+  Active duplicate names in the same personal catalogue return 409 CATALOG_NAME_CONFLICT.
+}

@@ -31,5 +31,6 @@ public class PlanSubscription {
  @Column(name="starts_at") private Instant startsAt;
  @Column(name="ends_at") private Instant endsAt;
  @Column(name="created_at",nullable=false) private Instant createdAt=Instant.now();
+ @Column(name="deleted_at") private Instant deletedAt;
  @Column(name="updated_at",nullable=false) private Instant updatedAt=createdAt;
 }

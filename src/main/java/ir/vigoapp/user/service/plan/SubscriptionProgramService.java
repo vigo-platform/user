@@ -198,7 +198,7 @@ public class SubscriptionProgramService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Download download(long athleteId, long subscriptionId, String service) {
-        var access = subscriptions.findProgramAccessByIdAndAthleteId(subscriptionId, athleteId)
+        var access = subscriptions.findProgramAccessByIdAndAthleteIdAndDeletedAtIsNull(subscriptionId, athleteId)
                 .orElseThrow(ApiException::notFound);
         requireLive(access.getStatus(), access.getStartsAt(), access.getEndsAt(), Instant.now());
         var files = assignments.latest(subscriptionId);
@@ -283,13 +283,13 @@ public class SubscriptionProgramService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Views.Paged<ProgramFile> files(long coachId, long subscriptionId, int page, int size) {
-        subscriptions.findProgramAccessByIdAndCoachId(subscriptionId, coachId).orElseThrow(ApiException::notFound);
+        subscriptions.findProgramAccessByIdAndCoachIdAndDeletedAtIsNull(subscriptionId, coachId).orElseThrow(ApiException::notFound);
         return catalog.list(coachId, subscriptionId, page, size);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Preview preview(long coachId, long subscriptionId, UUID fileId) {
-        var access = subscriptions.findProgramAccessByIdAndCoachId(subscriptionId, coachId).orElseThrow(ApiException::notFound);
+        var access = subscriptions.findProgramAccessByIdAndCoachIdAndDeletedAtIsNull(subscriptionId, coachId).orElseThrow(ApiException::notFound);
         requireLive(access.getStatus(), access.getStartsAt(), access.getEndsAt(), Instant.now());
         catalog.requireVisible(coachId, subscriptionId, fileId);
         requirePrivateProgram(fileId, coachId);

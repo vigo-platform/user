@@ -1,0 +1,51 @@
+meta {
+  name: 81 Create personal food
+  type: http
+  seq: 21
+}
+
+post {
+  url: {{base_url}}/api/v1/program-catalog/foods
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+body:json {
+  {
+    "name_fa": "غذای اختصاصی برونو",
+    "name_en": "Bruno personal food",
+    "category": "OTHER",
+    "serving_label": "100 g",
+    "serving_grams": 100,
+    "kcal": 120,
+    "protein_g": 4,
+    "carb_g": 20,
+    "fat_g": 2.7,
+    "fiber_g": 1
+  }
+}
+
+script:post-response {
+  if (res.getStatus() === 201) bru.setVar("personal_food_id", String(res.getBody().data.id));
+}
+
+tests {
+  test("Create personal food", function () {
+    expect(res.getStatus()).to.equal(201);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.id).to.be.a("number");
+    expect(data.scope).to.equal("COACH");
+    expect(data.owner).to.equal("OWN");
+  });
+}
+
+docs {
+  Creates an active personal item. Identity is derived from the COACH token.
+  Active duplicate names in the same personal catalogue return 409 CATALOG_NAME_CONFLICT.
+}

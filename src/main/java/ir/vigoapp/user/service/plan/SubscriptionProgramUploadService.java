@@ -52,7 +52,7 @@ public class SubscriptionProgramUploadService {
     }
 
     public void authorizeStaging(long coachId, long subscriptionId, String service) {
-        var access = subscriptions.findProgramAccessByIdAndCoachId(subscriptionId, coachId)
+        var access = subscriptions.findProgramAccessByIdAndCoachIdAndDeletedAtIsNull(subscriptionId, coachId)
                 .orElseThrow(ApiException::notFound);
         SubscriptionProgramService.requireLive(access.getStatus(), access.getStartsAt(), access.getEndsAt(), Instant.now());
         programs.requireAssessment(subscriptionId);

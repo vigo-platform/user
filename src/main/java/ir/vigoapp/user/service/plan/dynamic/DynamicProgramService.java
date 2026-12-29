@@ -196,7 +196,7 @@ public class DynamicProgramService {
 
     @Transactional(readOnly = true)
     public RevisionList revisions(long coachId, long subscriptionId) {
-        subscriptions.findProgramAccessByIdAndCoachId(subscriptionId, coachId).orElseThrow(ApiException::notFound);
+        subscriptions.findProgramAccessByIdAndCoachIdAndDeletedAtIsNull(subscriptionId, coachId).orElseThrow(ApiException::notFound);
         int current = deliveries.latest(subscriptionId).map(LatestDelivery::revision).orElse(0);
         var byRevision = new TreeMap<Integer, RevisionItem>(Comparator.reverseOrder());
         for (var row : store.dynamicRevisions(subscriptionId)) {
@@ -224,7 +224,7 @@ public class DynamicProgramService {
 
     @Transactional(readOnly = true)
     public RevisionDetail revision(long coachId, long subscriptionId, int revision) {
-        subscriptions.findProgramAccessByIdAndCoachId(subscriptionId, coachId).orElseThrow(ApiException::notFound);
+        subscriptions.findProgramAccessByIdAndCoachIdAndDeletedAtIsNull(subscriptionId, coachId).orElseThrow(ApiException::notFound);
         var dynamic = store.dynamicRevision(subscriptionId, revision);
         if (dynamic.isPresent()) {
             var row = dynamic.get();
@@ -245,7 +245,7 @@ public class DynamicProgramService {
 
     @Transactional(readOnly = true)
     public AthleteProgram athlete(long athleteId, long subscriptionId) {
-        var access = subscriptions.findProgramAccessByIdAndAthleteId(subscriptionId, athleteId)
+        var access = subscriptions.findProgramAccessByIdAndAthleteIdAndDeletedAtIsNull(subscriptionId, athleteId)
                 .orElseThrow(ApiException::notFound);
         SubscriptionProgramService.requireLive(access.getStatus(), access.getStartsAt(), access.getEndsAt(), Instant.now());
         var latest = deliveries.latest(subscriptionId).orElseThrow(DynamicProgramService::notAssigned);

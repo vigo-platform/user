@@ -27,6 +27,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -74,6 +76,13 @@ class DynamicProgramDisabledSecurityTest {
         account.setRole(Role.ATHLETE);
         mvc.perform(get(athleteProgram).header("Authorization", "Bearer coach")).andExpect(status().isForbidden());
         mvc.perform(get(athleteProgram)).andExpect(status().isUnauthorized());
+        account.setRole(Role.COACH);
+        for (String type : List.of("exercises", "foods", "supplements")) {
+            String url = "/api/v1/program-catalog/" + type;
+            mvc.perform(post(url).header("Authorization", "Bearer coach")).andExpect(status().isForbidden());
+            mvc.perform(patch(url + "/1").header("Authorization", "Bearer coach")).andExpect(status().isForbidden());
+            mvc.perform(delete(url + "/1").header("Authorization", "Bearer coach")).andExpect(status().isForbidden());
+        }
         verifyNoInteractions(programs, drafts, catalog);
     }
 

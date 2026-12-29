@@ -1,0 +1,44 @@
+meta {
+  name: 79 Patch personal exercise
+  type: http
+  seq: 19
+}
+
+patch {
+  url: {{base_url}}/api/v1/program-catalog/exercises/{{personal_exercise_id}}
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:pre-request {
+  if (!bru.getVar("personal_exercise_id")) throw new Error("Run the create personal exercise request first.");
+}
+
+body:json {
+  {
+    "description": "Updated personal description"
+  }
+}
+
+tests {
+  test("Patch personal exercise", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.id).to.be.a("number");
+    expect(data.scope).to.equal("COACH");
+    expect(data.owner).to.equal("OWN");
+    expect(String(data.id)).to.equal(bru.getVar("personal_exercise_id"));
+    expect(data.description).to.equal("Updated personal description");
+  });
+}
+
+docs {
+  Partial update: omitted fields stay unchanged; null clears nullable fields.
+  GLOBAL, foreign, inactive and missing items return 404 NOT_FOUND.
+}

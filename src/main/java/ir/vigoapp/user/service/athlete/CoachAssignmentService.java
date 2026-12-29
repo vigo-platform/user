@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 
 import static ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus.ACTIVE;
 import static ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus.CANCELLED;
+import static ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus.PENDING_PAYMENT;
 
 @Service
 @RequiredArgsConstructor
@@ -57,6 +58,7 @@ public class CoachAssignmentService {
                 throw new ApiException(409, "ASSIGNMENT_KEY_REUSED", "Assignment key already used",
                         "این کلید قبلاً برای اختصاص دیگری استفاده شده است");
             }
+            if (term.getDeletedAt() != null) throw ApiException.conflict("SUBSCRIPTION_DELETED");
             return programs.detail(coach, term.getId());
         }
         AthleteAccess.requireActive(row);
@@ -72,16 +74,17 @@ public class CoachAssignmentService {
             throw new ApiException(409, "PLAN_SERVICES_MISSING", "Select the plan services first",
                     "ابتدا خدمات پلن را تعیین کنید");
         }
-        Instant start = (body.startsAt() == null ? Instant.now() : body.startsAt()).truncatedTo(ChronoUnit.MICROS);
+        Instant now = Instant.now();
+        Instant start = (body.startsAt() == null ? now : body.startsAt()).truncatedTo(ChronoUnit.MICROS);
         int days = body.durationDays() == null ? plan.getDurationDays() : body.durationDays();
-        if (start.isAfter(Instant.parse("9999-01-01T00:00:00Z")) || !start.plus(days, ChronoUnit.DAYS).isAfter(Instant.now())) {
+        if (start.isAfter(Instant.parse("9999-01-01T00:00:00Z")) || !start.plus(days, ChronoUnit.DAYS).isAfter(now)) {
             throw new ApiException(400, "INVALID_SUBSCRIPTION_PERIOD", "Invalid subscription period",
                     "بازهٔ اشتراک معتبر نیست یا پیش از امروز پایان یافته است");
         }
         Instant end = start.plus(days, ChronoUnit.DAYS);
-        if (subscriptions.overlaps(plan.getId(), athlete, row.getUserId(), start, end)) {
-            throw new ApiException(409, "SUBSCRIPTION_OVERLAP", "This athlete already has this plan during the requested period",
-                    "این شاگرد در بازهٔ انتخابی همین پلن را دارد");
+        if (subscriptions.overlaps(plan.getId(), athlete, row.getUserId(), now, start, end)) {
+            throw new ApiException(409, "SUBSCRIPTION_OVERLAP", "This athlete already has an active or overlapping subscription to this plan",
+                    "این شاگرد اشتراک فعال یا هم‌پوشان همین پلن را دارد");
         }
         var term = new PlanSubscription();
         term.setRosterAthleteId(row.getId());
@@ -162,6 +165,21 @@ public class CoachAssignmentService {
             subscriptions.flush();
         }
         return programs.detail(coach, id);
+    }
+
+    /** Hide any owned subscription, without deleting its purchase or program ledger. */
+    public void delete(long coach, long id) {
+        access.requireCoach(coach);
+        var term = subscriptions.lockIncludingDeleted(id, coach).orElseThrow(ApiException::notFound);
+        if (term.getDeletedAt() != null) return;
+        // A legacy pending-payment term may still be settled by Order. Do not
+        // acknowledge its payment as delivered after hiding it.
+        if (term.getStatus() == PENDING_PAYMENT) throw ApiException.conflict("SUBSCRIPTION_PAYMENT_PENDING");
+        Instant now = Instant.now();
+        term.setStatus(CANCELLED);
+        term.setDeletedAt(now);
+        term.setUpdatedAt(now);
+        subscriptions.flush();
     }
 
     private PlanSubscription manual(long coach, long id) {

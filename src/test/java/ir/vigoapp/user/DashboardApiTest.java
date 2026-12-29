@@ -119,6 +119,20 @@ class DashboardApiTest {
 
     @Test
     @Transactional
+    void tombstonesAreExcludedFromBothDashboardsAndRecentPrograms() throws Exception {
+        db.update("update plan_subscriptions set status='CANCELLED', deleted_at=now() where id in (10,11)");
+        mvc.perform(get(COACH).with(user("1").roles("COACH")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.statistics.activeSubscriptions").value(2))
+                .andExpect(jsonPath("$.data.statistics.deliveredPrograms").value(0));
+        mvc.perform(get(ATHLETE).with(user("2").roles("ATHLETE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.statistics.activeSubscriptions").value(2))
+                .andExpect(jsonPath("$.data.recentActivity.lastFivePrograms.length()").value(1));
+    }
+
+    @Test
+    @Transactional
     void partialDynamicDeliveryCombinesWithFilesAndSupersedesOnlyTheSameService() throws Exception {
         db.execute("""
                 insert into plan_file_assignments(file_id,subscription_id,revision,assigned_at,service_code)

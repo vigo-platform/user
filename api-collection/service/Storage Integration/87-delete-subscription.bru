@@ -1,0 +1,28 @@
+meta {
+  name: 87 Soft delete subscription
+  type: http
+  seq: 22
+}
+
+delete {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{delete_subscription_id}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Soft delete subscription", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}
+
+docs {
+  COACH. Removes an owned purchased or manually assigned subscription from both accounts without deleting its database rows, payment or files.
+  Set USER_DELETE_SUBSCRIPTION_ID explicitly; use disposable test data. Repeating is safe.
+  Missing or other coach's subscription: 404. Pending-payment legacy subscription: 409 SUBSCRIPTION_PAYMENT_PENDING.
+  No refund. A fresh purchase or assignment uses a new idempotency key.
+}

@@ -36,5 +36,7 @@ docs {
   COACH. Athlete ID is the roster ID, even for an unregistered athlete. No payment is created.
   Set assessmentRequired=true to wait for submission. For scheduled start add startsAt in UTC.
   Optional amount and durationDays default to the plan quote. Reuse the UUID only on retry.
-  409 SUBSCRIPTION_OVERLAP, ASSIGNMENT_KEY_REUSED, ASSESSMENT_DISABLED or PLAN_INACTIVE.
+  An existing active term for the same plan (manual or purchased) or an overlapping scheduled term returns 409 SUBSCRIPTION_OVERLAP.
+  Use a new UUID after a term is soft-deleted (old key: 409 SUBSCRIPTION_DELETED).
+  Other conflicts: ASSIGNMENT_KEY_REUSED, ASSESSMENT_DISABLED or PLAN_INACTIVE.
 }
