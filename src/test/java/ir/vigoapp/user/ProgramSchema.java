@@ -95,5 +95,7 @@ public final class ProgramSchema {
         String dynamic = new ClassPathResource("db/migration/V32__dynamic_program_builder.sql").getContentAsString(UTF_8);
         db.execute(dynamic.substring(dynamic.indexOf("CREATE VIEW subscription_program_deliveries"),
                 dynamic.indexOf("-- ---------- 5. Seed")));
+        db.execute(new ClassPathResource("db/migration/V33__dynamic_program_service_draft_versions.sql")
+                .getContentAsString(UTF_8));
     }
 }

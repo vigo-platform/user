@@ -93,6 +93,10 @@ docs {
   64-66; ids may differ in your environment). The fixture contains WORKOUT, NUTRITION and
   SUPPLEMENT; delete a section whose kind is not in allowed_kinds (61).
 
+  Keep all sections you want to retain in the PUT; omitted sections are removed from
+  the draft. The save does not publish or replace any current delivery. A later 67
+  request can select individual kinds without changing any saved sections.
+
   Errors: 409 PROGRAM_DRAFT_CONFLICT with data.draft_version (reload with 62 and retry);
   409 PROGRAM_KIND_NOT_IN_PLAN with data.kind; 409 ASSESSMENT_REVISION_MISMATCH when the
   optional assessment_revision no longer matches the submitted assessment; 403

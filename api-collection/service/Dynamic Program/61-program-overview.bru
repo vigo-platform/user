@@ -40,9 +40,11 @@ tests {
     else expect(data.delivery.source).to.be.oneOf(["FILE", "DYNAMIC"]);
     expect(data.delivery.services).to.be.an("array");
     for (const row of data.delivery.services) expect(row.source).to.be.oneOf(["FILE", "DYNAMIC"]);
-    expect(data.draft).to.include.all.keys("exists", "draft_version", "has_unpublished_changes");
+    expect(data.draft).to.include.all.keys("exists", "draft_version", "has_unpublished_changes", "unpublished_kinds");
     expect(data.draft.exists).to.be.a("boolean");
     expect(data.draft.draft_version).to.be.a("number").and.at.least(0);
+    expect(data.draft.unpublished_kinds).to.be.an("array");
+    expect(data.draft.has_unpublished_changes).to.equal(data.draft.unpublished_kinds.length > 0);
   });
 }
 
@@ -56,6 +58,9 @@ docs {
   (null when nothing was ever published). delivery.services is the current delivery per
   service across both sources; delivery.status is DELIVERED once every required service
   has a current delivery. assessment.available is true only after the athlete submitted
-  the assessment that the plan requires. has_unpublished_changes compares the draft
-  version with the latest dynamic revision.
+  the assessment that the plan requires. draft.unpublished_kinds lists the allowed
+  nonempty draft sections whose latest saved change has not been published dynamically.
+  draft.has_unpublished_changes is true exactly when that list is nonempty. Publishing
+  only one kind does not clear other kinds; saving changes only to one kind does not
+  mark unchanged sections as unpublished.
 }

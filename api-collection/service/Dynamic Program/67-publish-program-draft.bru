@@ -23,7 +23,8 @@ script:pre-request {
 body:json {
   {
     "expected_revision": {{program_revision}},
-    "draft_version": {{draft_version}}
+    "draft_version": {{draft_version}},
+    "kinds": ["WORKOUT"]
   }
 }
 
@@ -45,23 +46,31 @@ tests {
     expect(data.source).to.equal("DYNAMIC");
     expect(data.kinds).to.be.an("array").and.not.be.empty;
     for (const kind of data.kinds) expect(kind).to.be.oneOf(["WORKOUT", "NUTRITION", "SUPPLEMENT"]);
+    const raw = req.getBody();
+    const request = typeof raw === "string" ? JSON.parse(bru.interpolate(raw)) : raw;
+    if (request.kinds !== undefined) expect(data.kinds).to.have.members(request.kinds);
     expect(Number.isNaN(Date.parse(data.published_at))).to.equal(false);
     expect(data).to.have.property("assessment_revision");
   });
 }
 
 docs {
-  COACH. Turns the stored draft into the next immutable revision (unified counter shared
-  with file deliveries: new revision = current + 1) and freezes catalogue names and
-  macros into the snapshot. Returns 201; the draft is left untouched and
-  has_unpublished_changes becomes false in 61. The new program_revision is stored for
-  later requests.
+  COACH. Publishes only the selected kinds from the stored draft into the next immutable
+  revision (unified counter shared with file deliveries: new revision = current + 1).
+  Change kinds to ["NUTRITION"], ["SUPPLEMENT"] or select multiple kinds. Omitting kinds
+  preserves legacy publication of all publishable sections; explicit null, an empty
+  array, invalid codes and duplicates are rejected. Each selected kind must be allowed
+  and contain publishable content; a failed selection never publishes any kind.
+  Returns 201 and freezes catalogue names and macros for the selected sections only.
+  Neither the draft nor other current deliveries change. The new program_revision is
+  stored for later requests; publish other kinds using the same draft_version and the
+  updated program_revision. Refresh 61 to see remaining draft.unpublished_kinds.
 
   Errors: 404 PROGRAM_DRAFT_NOT_FOUND (nothing saved); 404 NOT_FOUND (not this coach's
   subscription); 409 PROGRAM_REVISION_CONFLICT with data.program_revision and
   data.source (another publish or file assignment happened - refresh 61); 409
   PROGRAM_DRAFT_CHANGED with data.draft_version (reload 62); 409 PROGRAM_EMPTY (nothing
-  publishable: rest days alone or meals without items do not count); 409
+  publishable, or selected kind is empty with data.kind: rest days alone or meals without items do not count); 409
   PROGRAM_KIND_NOT_IN_PLAN; 403 SUBSCRIPTION_NOT_ACTIVE; 400 VALIDATION_FAILED.
   Publishing calls no Storage endpoint.
 }

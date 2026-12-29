@@ -19,7 +19,9 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -35,7 +37,18 @@ public class ProgramStore {
         this.db = db;
     }
 
-    public record DraftHeader(int draftVersion, Integer assessmentRevision, Instant updatedAt) { }
+    public record DraftHeader(int draftVersion, Integer assessmentRevision, Instant updatedAt,
+                              Integer workoutChangedVersion, Integer nutritionChangedVersion,
+                              Integer supplementChangedVersion) {
+        public Integer changedVersion(String kind) {
+            return switch (kind) {
+                case "WORKOUT" -> workoutChangedVersion;
+                case "NUTRITION" -> nutritionChangedVersion;
+                case "SUPPLEMENT" -> supplementChangedVersion;
+                default -> throw new IllegalArgumentException("Unknown draft kind");
+            };
+        }
+    }
 
     public record AssessmentRow(int revision, Instant submittedAt) { }
 
@@ -50,10 +63,14 @@ public class ProgramStore {
 
     public Optional<DraftHeader> draftHeader(long subscriptionId) {
         return db.query("""
-                SELECT draft_version, assessment_revision, updated_at FROM subscription_program_drafts
+                SELECT draft_version, assessment_revision, updated_at,
+                       workout_changed_version, nutrition_changed_version, supplement_changed_version
+                  FROM subscription_program_drafts
                  WHERE subscription_id = ?
                 """, (rs, i) -> new DraftHeader(rs.getInt("draft_version"), nullableInt(rs, "assessment_revision"),
-                instant(rs.getTimestamp("updated_at"))), subscriptionId).stream().findFirst();
+                instant(rs.getTimestamp("updated_at")), nullableInt(rs, "workout_changed_version"),
+                nullableInt(rs, "nutrition_changed_version"), nullableInt(rs, "supplement_changed_version")),
+                subscriptionId).stream().findFirst();
     }
 
     public Optional<AssessmentRow> assessment(long subscriptionId) {
@@ -70,11 +87,19 @@ public class ProgramStore {
                 """, (rs, i) -> rs.getInt("revision"), subscriptionId).stream().findFirst();
     }
 
-    public Optional<Integer> latestDynamicDraftVersion(long subscriptionId) {
+    /** Latest saved draft version that has actually been published for each kind. */
+    public Map<String, Integer> publishedDraftVersions(long subscriptionId) {
         return db.query("""
-                SELECT draft_version FROM subscription_program_revisions
-                 WHERE subscription_id = ? ORDER BY revision DESC LIMIT 1
-                """, (rs, i) -> rs.getInt("draft_version"), subscriptionId).stream().findFirst();
+                SELECT s.service_code, MAX(r.draft_version) AS draft_version
+                  FROM subscription_program_revisions r
+                  JOIN subscription_program_revision_services s
+                    ON s.subscription_id = r.subscription_id AND s.revision = r.revision
+                 WHERE r.subscription_id = ? GROUP BY s.service_code
+                """, rs -> {
+            var result = new HashMap<String, Integer>();
+            while (rs.next()) result.put(rs.getString("service_code"), rs.getInt("draft_version"));
+            return result;
+        }, subscriptionId);
     }
 
     public void insertDraftHeader(long subscriptionId, long coachId, Integer assessmentRevision, Instant now) {
@@ -91,6 +116,14 @@ public class ProgramStore {
                    SET draft_version = draft_version + 1, assessment_revision = ?, updated_at = ?
                  WHERE subscription_id = ? AND draft_version = ?
                 """, assessmentRevision, Timestamp.from(now), subscriptionId, expectedVersion);
+    }
+
+    public void updateDraftChangedVersions(long subscriptionId, Integer workout, Integer nutrition, Integer supplement) {
+        db.update("""
+                UPDATE subscription_program_drafts
+                   SET workout_changed_version = ?, nutrition_changed_version = ?, supplement_changed_version = ?
+                 WHERE subscription_id = ?
+                """, workout, nutrition, supplement, subscriptionId);
     }
 
     // ---------------------------------------------------------------- draft rows

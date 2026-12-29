@@ -10,6 +10,7 @@ import ir.vigoapp.user.dto.plan.DynamicProgram.PublishResult;
 import ir.vigoapp.user.dto.plan.DynamicProgram.RevisionDetail;
 import ir.vigoapp.user.dto.plan.DynamicProgram.RevisionList;
 import ir.vigoapp.user.service.plan.dynamic.DynamicProgramService;
+import ir.vigoapp.user.service.plan.dynamic.ProgramDocumentCodec;
 import ir.vigoapp.user.service.plan.dynamic.ProgramDraftService;
 import ir.vigoapp.user.service.plan.dynamic.ProgramProblem;
 import jakarta.servlet.http.HttpServletRequest;
@@ -36,6 +37,7 @@ import tools.jackson.databind.ObjectReader;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -51,7 +53,7 @@ public class DynamicProgramController {
     public static final int MAX_DRAFT_BYTES = 262144;
     private static final int MAX_PUBLISH_BYTES = 4096;
     private static final Set<String> DRAFT_FIELDS = Set.of("draft_version", "assessment_revision", "content");
-    private static final Set<String> PUBLISH_FIELDS = Set.of("expected_revision", "draft_version");
+    private static final Set<String> PUBLISH_FIELDS = Set.of("expected_revision", "draft_version", "kinds");
 
     private final DynamicProgramService programs;
     private final ProgramDraftService drafts;
@@ -105,8 +107,9 @@ public class DynamicProgramController {
         unknowns(body, PUBLISH_FIELDS, issues);
         Integer expectedRevision = integer(body, "expected_revision", 0, true, issues);
         Integer draftVersion = integer(body, "draft_version", 1, true, issues);
+        List<String> kinds = publishKinds(body, issues);
         if (!issues.isEmpty()) throw ProgramProblem.validation(issues);
-        PublishResult result = programs.publish(actor(auth), subscriptionId, expectedRevision, draftVersion);
+        PublishResult result = programs.publish(actor(auth), subscriptionId, expectedRevision, draftVersion, kinds);
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).body(Envelope.ok(result));
     }
 
@@ -156,6 +159,36 @@ public class DynamicProgramController {
         for (String name : body.propertyNames()) {
             if (!allowed.contains(name)) issues.add(new Issue(name, "UNKNOWN_FIELD"));
         }
+    }
+
+    /** Omission preserves the original whole-draft publish; an explicit selection must be valid and nonempty. */
+    private static List<String> publishKinds(JsonNode body, List<Issue> issues) {
+        JsonNode node = body.get("kinds");
+        if (node == null) return null;
+        if (!node.isArray()) {
+            issues.add(new Issue("kinds", "INVALID_VALUE_TYPE"));
+            return List.of();
+        }
+        if (node.isEmpty()) {
+            issues.add(new Issue("kinds", "REQUIRED"));
+            return List.of();
+        }
+        if (node.size() > ProgramDocumentCodec.KIND_ORDER.size()) {
+            issues.add(new Issue("kinds", "OUT_OF_RANGE"));
+            return List.of();
+        }
+        var seen = new HashSet<String>();
+        for (int i = 0; i < node.size(); i++) {
+            JsonNode item = node.get(i);
+            String path = "kinds[" + i + "]";
+            if (!item.isString()) issues.add(new Issue(path, "INVALID_VALUE_TYPE"));
+            else if (!ProgramDocumentCodec.KIND_ORDER.contains(item.stringValue())) {
+                issues.add(new Issue(path, "UNKNOWN_VALUE"));
+            } else if (!seen.add(item.stringValue())) {
+                issues.add(new Issue(path, "DUPLICATE"));
+            }
+        }
+        return ProgramDocumentCodec.KIND_ORDER.stream().filter(seen::contains).toList();
     }
 
     private static Integer integer(JsonNode body, String field, int min, boolean required, List<Issue> issues) {

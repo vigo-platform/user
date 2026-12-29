@@ -27,6 +27,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -86,6 +87,11 @@ class DynamicProgramTest {
               { "day_number": 1, "title": "Full body", "exercises": [
                 { "exercise_id": 1001, "sets": 3, "reps_min": 10 } ] } ] } }
             """;
+    private static final String ALL_KINDS = DRAFT.stripTrailing().substring(0, DRAFT.stripTrailing().length() - 1) + """
+            , "supplement": { "items": [
+              { "supplement_id": 3001, "dose": 5, "unit": "GRAM",
+                "timing": "POST_WORKOUT", "frequency": "DAILY" } ] } }
+            """;
 
     @MockitoBean GrpcServerLifecycle grpc;
     @MockitoBean JwtDecoder decoder;
@@ -116,14 +122,18 @@ class DynamicProgramTest {
                   (24,1,3,2,204,'CANCELLED',dateadd('HOUR',-1,now()),dateadd('DAY',1,now()),now()),
                   (25,1,3,2,205,'ACTIVE',dateadd('HOUR',-1,now()),dateadd('DAY',1,now()),now()),
                   (26,1,3,2,206,'ACTIVE',dateadd('HOUR',-1,now()),dateadd('DAY',1,now()),now()),
-                  (27,1,3,2,207,'ACTIVE',dateadd('HOUR',-1,now()),dateadd('DAY',1,now()),now());
+                  (27,1,3,2,207,'ACTIVE',dateadd('HOUR',-1,now()),dateadd('DAY',1,now()),now()),
+                  (28,1,3,2,208,'ACTIVE',dateadd('HOUR',-1,now()),dateadd('DAY',1,now()),now()),
+                  (29,1,3,2,209,'ACTIVE',dateadd('HOUR',-1,now()),dateadd('DAY',1,now()),now()),
+                  (30,1,3,2,210,'ACTIVE',dateadd('HOUR',-1,now()),dateadd('DAY',1,now()),now());
                 insert into plan_subscriptions (id,coach_id,plan_id,athlete_id,order_id,status,starts_at,ends_at,created_at,
                     roster_athlete_id,assignment_key,assignment_fingerprint,assessment_required) values
                   (21,1,3,2,null,'ACTIVE',dateadd('HOUR',-1,now()),dateadd('DAY',1,now()),now(),
                     55,random_uuid(),'fingerprint',true);
                 insert into plan_purchases values
                   (1000,1,2,3,10,100),(2000,1,2,3,20,200),(2020,1,2,3,22,202),(2030,1,2,3,23,203),
-                  (2040,1,2,3,24,204),(2050,1,2,3,25,205),(2060,1,2,3,26,206),(2070,1,2,3,27,207);
+                  (2040,1,2,3,24,204),(2050,1,2,3,25,205),(2060,1,2,3,26,206),(2070,1,2,3,27,207),
+                  (2080,1,2,3,28,208),(2090,1,2,3,29,209),(2100,1,2,3,30,210);
                 insert into plan_purchase_assessment_scopes (purchase_id,form_version,services,subscription_id) values
                   (1000,1,'["WORKOUT","NUTRITION"]',null),
                   (2000,1,'["WORKOUT","NUTRITION"]',null),
@@ -132,9 +142,13 @@ class DynamicProgramTest {
                   (2050,1,'["WORKOUT"]',null),
                   (2060,1,'["WORKOUT"]',null),
                   (2070,1,'["WORKOUT","NUTRITION"]',null),
+                  (2080,1,'["WORKOUT","NUTRITION","SUPPLEMENT"]',null),
+                  (2090,1,'["WORKOUT","NUTRITION"]',null),
+                  (2100,1,'["WORKOUT","NUTRITION"]',null),
                   (null,1,'["SUPPLEMENT"]',21);
                 insert into subscription_assessments (subscription_id, submitted_at, revision) values
-                  (10, now(), 2),(20, now(), 1),(22, now(), 1),(23, now(), 1),(24, now(), 1),(25, now(), 1),(26, now(), 1),(27, now(), 2);
+                  (10, now(), 2),(20, now(), 1),(22, now(), 1),(23, now(), 1),(24, now(), 1),(25, now(), 1),(26, now(), 1),(27, now(), 2),
+                  (28, now(), 1),(29, now(), 1),(30, now(), 1);
                 insert into exercise_catalog (id,scope,coach_id,name,name_fa,category,muscle_group,equipment_level,description,is_active) values
                   (1001,'GLOBAL',null,'Barbell Squat','اسکوات هالتر','STRENGTH','Quadriceps','GYM','desc',true),
                   (1002,'GLOBAL',null,'Retired Move','حرکت حذف‌شده','CARDIO','Full body','NONE','desc',false),
@@ -166,6 +180,168 @@ class DynamicProgramTest {
 
     private static String publishBody(int expectedRevision, int draftVersion) {
         return "{\"expected_revision\":" + expectedRevision + ",\"draft_version\":" + draftVersion + "}";
+    }
+
+    private static String publishBody(int expectedRevision, int draftVersion, String kindsJson) {
+        return "{\"expected_revision\":" + expectedRevision + ",\"draft_version\":" + draftVersion
+                + ",\"kinds\":" + kindsJson + "}";
+    }
+
+    @Test
+    void selectedKindsPublishIndependentlyAndKeepOtherDraftsAndDeliveries() throws Exception {
+        var coach = user("1").roles("COACH");
+        var athlete = user("2").roles("ATHLETE");
+        String base = COACH + "/28/program";
+        String athleteUrl = MINE + "/28/program";
+        mvc.perform(put(base + "/draft").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(0, 1, ALL_KINDS))).andExpect(status().isOk());
+        mvc.perform(get(base).with(coach))
+                .andExpect(jsonPath("$.data.draft.unpublished_kinds", contains("WORKOUT", "NUTRITION", "SUPPLEMENT")));
+        mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(0, 1, "[\"WORKOUT\"]")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.kinds", contains("WORKOUT")))
+                .andExpect(jsonPath("$.data.program_revision").value(1));
+        mvc.perform(get(base).with(coach))
+                .andExpect(jsonPath("$.data.delivery.status").value("WAITING_FOR_PROGRAM"))
+                .andExpect(jsonPath("$.data.draft.has_unpublished_changes").value(true))
+                .andExpect(jsonPath("$.data.draft.unpublished_kinds", contains("NUTRITION", "SUPPLEMENT")));
+        mvc.perform(get(base + "/draft").with(coach))
+                .andExpect(jsonPath("$.data.draft_version").value(1))
+                .andExpect(jsonPath("$.data.content.workout.days[0].title").value("Chest & back"))
+                .andExpect(jsonPath("$.data.content.nutrition.days[0].title").value("Day 1"))
+                .andExpect(jsonPath("$.data.content.supplement.items[0].dose").value(5));
+        mvc.perform(get(athleteUrl).with(athlete))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.deliveries", hasSize(1)))
+                .andExpect(jsonPath("$.data.deliveries[0].service").value("WORKOUT"))
+                .andExpect(jsonPath("$.data.content.nutrition").doesNotExist())
+                .andExpect(jsonPath("$.data.content.supplement").doesNotExist());
+        mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(1, 1, "[\"NUTRITION\"]")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.kinds", contains("NUTRITION")))
+                .andExpect(jsonPath("$.data.program_revision").value(2));
+        mvc.perform(get(base).with(coach))
+                .andExpect(jsonPath("$.data.draft.unpublished_kinds", contains("SUPPLEMENT")));
+        mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(2, 1, "[\"SUPPLEMENT\"]")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.kinds", contains("SUPPLEMENT")))
+                .andExpect(jsonPath("$.data.program_revision").value(3));
+        mvc.perform(get(base).with(coach))
+                .andExpect(jsonPath("$.data.delivery.status").value("DELIVERED"))
+                .andExpect(jsonPath("$.data.draft.has_unpublished_changes").value(false))
+                .andExpect(jsonPath("$.data.draft.unpublished_kinds", hasSize(0)));
+        mvc.perform(get(athleteUrl).with(athlete))
+                .andExpect(jsonPath("$.data.deliveries", hasSize(3)))
+                .andExpect(jsonPath("$.data.deliveries[*].program_revision", contains(1, 2, 3)));
+
+        // Editing nutrition alone must not make the unchanged workout or supplements pending.
+        String edited = ALL_KINDS.replace("Day 1", "Updated nutrition");
+        mvc.perform(put(base + "/draft").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(1, 1, edited))).andExpect(status().isOk());
+        mvc.perform(get(base).with(coach))
+                .andExpect(jsonPath("$.data.draft.unpublished_kinds", contains("NUTRITION")));
+        mvc.perform(get(athleteUrl).with(athlete))
+                .andExpect(jsonPath("$.data.deliveries[1].content.days[0].title").value("Day 1"));
+        mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(3, 2, "[\"NUTRITION\"]")))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.program_revision").value(4));
+        mvc.perform(get(base).with(coach))
+                .andExpect(jsonPath("$.data.draft.has_unpublished_changes").value(false));
+        mvc.perform(get(athleteUrl).with(athlete))
+                .andExpect(jsonPath("$.data.deliveries[*].program_revision", contains(1, 4, 3)))
+                .andExpect(jsonPath("$.data.deliveries[1].content.days[0].title").value("Updated nutrition"));
+
+        // Multiple selected kinds share the same new revision, in canonical order.
+        String editedAgain = edited.replace("Chest & back", "Updated workout").replace("\"dose\": 5", "\"dose\": 6");
+        mvc.perform(put(base + "/draft").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(2, 1, editedAgain))).andExpect(status().isOk());
+        mvc.perform(get(base).with(coach))
+                .andExpect(jsonPath("$.data.draft.unpublished_kinds", contains("WORKOUT", "SUPPLEMENT")));
+        mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(4, 3, "[\"SUPPLEMENT\",\"WORKOUT\"]")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.kinds", contains("WORKOUT", "SUPPLEMENT")))
+                .andExpect(jsonPath("$.data.program_revision").value(5));
+        mvc.perform(get(athleteUrl).with(athlete))
+                .andExpect(jsonPath("$.data.deliveries[*].program_revision", contains(5, 4, 5)));
+        mvc.perform(get(base + "/revisions/1").with(coach))
+                .andExpect(jsonPath("$.data.content.workout.days[0].title").value("Chest & back"))
+                .andExpect(jsonPath("$.data.content.nutrition").doesNotExist());
+        mvc.perform(get(base + "/revisions/5").with(coach))
+                .andExpect(jsonPath("$.data.content.kinds", contains("WORKOUT", "SUPPLEMENT")))
+                .andExpect(jsonPath("$.data.content.nutrition").doesNotExist());
+        mvc.perform(get(base).with(coach))
+                .andExpect(jsonPath("$.data.draft.has_unpublished_changes").value(false));
+    }
+
+    @Test
+    void selectedKindsValidationAndConflictsNeverPartiallyPublish() throws Exception {
+        var coach = user("1").roles("COACH");
+        String base = COACH + "/29/program";
+        mvc.perform(put(base + "/draft").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(0, 1, WORKOUT_ONLY))).andExpect(status().isOk());
+        for (String invalid : List.of("null", "\"WORKOUT\"", "[]", "[null]", "[1]", "[\"OTHER\"]",
+                "[\"WORKOUT\",\"WORKOUT\"]")) {
+            mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                            .content(publishBody(0, 1, invalid)))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        }
+        mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(0, 1, "[\"WORKOUT\",\"NUTRITION\"]")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PROGRAM_EMPTY"))
+                .andExpect(jsonPath("$.data.kind").value("NUTRITION"));
+        mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(0, 1, "[\"SUPPLEMENT\"]")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PROGRAM_KIND_NOT_IN_PLAN"));
+        mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(0, 2, "[\"WORKOUT\"]")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PROGRAM_DRAFT_CHANGED"));
+        mvc.perform(post(base + "/publish").with(user("3").roles("COACH")).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(0, 1, "[\"WORKOUT\"]"))).andExpect(status().isNotFound());
+        mvc.perform(get(base + "/revisions").with(coach))
+                .andExpect(jsonPath("$.data.current_revision").value(0))
+                .andExpect(jsonPath("$.data.items", hasSize(0)));
+        mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(0, 1, "[\"WORKOUT\"]"))).andExpect(status().isCreated());
+        mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(0, 1, "[\"WORKOUT\"]")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PROGRAM_REVISION_CONFLICT"));
+    }
+
+    @Test
+    void obsoleteCatalogueReferenceInAnUnselectedSectionDoesNotBlockPublication() throws Exception {
+        var coach = user("1").roles("COACH");
+        String base = COACH + "/30/program";
+        mvc.perform(put(base + "/draft").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(0, 1, DRAFT))).andExpect(status().isOk());
+        db.update("UPDATE food_catalog SET is_active=false WHERE id=2001");
+        try {
+            mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                            .content(publishBody(0, 1, "[\"WORKOUT\",\"NUTRITION\"]")))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+            mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                            .content(publishBody(0, 1, "[\"WORKOUT\"]")))
+                    .andExpect(status().isCreated()).andExpect(jsonPath("$.data.kinds", contains("WORKOUT")));
+            mvc.perform(get(base).with(coach))
+                    .andExpect(jsonPath("$.data.draft.unpublished_kinds", contains("NUTRITION")));
+        } finally {
+            db.update("UPDATE food_catalog SET is_active=true WHERE id=2001");
+        }
+        // A later FILE delivery of workout must remain current when nutrition is selected.
+        db.update("""
+                INSERT INTO plan_file_assignments (file_id, subscription_id, revision, assigned_at, service_code)
+                VALUES (?, 30, 2, now(), 'WORKOUT')
+                """, UUID.randomUUID());
+        mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(2, 1, "[\"NUTRITION\"]")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.program_revision").value(3));
+        mvc.perform(get(MINE + "/30/program").with(user("2").roles("ATHLETE")))
+                .andExpect(jsonPath("$.data.deliveries[*].program_revision", contains(2, 3)))
+                .andExpect(jsonPath("$.data.deliveries[*].source", contains("FILE", "DYNAMIC")));
     }
 
     @Test

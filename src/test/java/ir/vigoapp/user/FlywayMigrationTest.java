@@ -27,7 +27,39 @@ class FlywayMigrationTest {
                         "V26__athlete_invitation_acceptance.sql", "V27__athlete_invitation_code_lookup.sql",
                         "V28__subscription_program_files.sql", "V29__coach_assigned_programs.sql",
                         "V30__dashboard_live_subscriptions.sql", "V31__incremental_program_delivery.sql",
-                        "V32__dynamic_program_builder.sql");
+                        "V32__dynamic_program_builder.sql", "V33__dynamic_program_service_draft_versions.sql");
+    }
+
+    @Test
+    void serviceDraftVersionMigrationBackfillsOnlyPublishableSections() {
+        try (var source = new SingleConnectionDataSource("jdbc:h2:mem:serviceDraftVersions;MODE=PostgreSQL", "sa", "", true)) {
+            var db = new JdbcTemplate(source);
+            db.execute("""
+                    CREATE TABLE subscription_program_drafts (subscription_id BIGINT PRIMARY KEY, draft_version INTEGER);
+                    CREATE TABLE program_draft_days (id BIGINT PRIMARY KEY, subscription_id BIGINT, kind VARCHAR(12));
+                    CREATE TABLE program_draft_exercises (day_id BIGINT);
+                    CREATE TABLE program_draft_meals (id BIGINT PRIMARY KEY, day_id BIGINT);
+                    CREATE TABLE program_draft_meal_items (meal_id BIGINT);
+                    CREATE TABLE program_draft_supplements (subscription_id BIGINT);
+                    INSERT INTO subscription_program_drafts VALUES (1, 3), (2, 4), (3, 5);
+                    INSERT INTO program_draft_days VALUES (11,1,'WORKOUT'), (12,1,'NUTRITION'),
+                        (21,2,'WORKOUT'), (22,2,'NUTRITION');
+                    INSERT INTO program_draft_exercises VALUES (11);
+                    INSERT INTO program_draft_meals VALUES (121,12), (221,22);
+                    INSERT INTO program_draft_meal_items VALUES (121);
+                    INSERT INTO program_draft_supplements VALUES (1), (2);
+                    """);
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/migration/V33__dynamic_program_service_draft_versions.sql")).execute(source);
+            assertThat(db.queryForList("SELECT workout_changed_version FROM subscription_program_drafts ORDER BY subscription_id",
+                    Integer.class)).containsExactly(3, null, null);
+            assertThat(db.queryForList("SELECT nutrition_changed_version FROM subscription_program_drafts ORDER BY subscription_id",
+                    Integer.class)).containsExactly(3, null, null);
+            assertThat(db.queryForList("SELECT supplement_changed_version FROM subscription_program_drafts ORDER BY subscription_id",
+                    Integer.class)).containsExactly(3, 4, null);
+            assertThatThrownBy(() -> db.update("UPDATE subscription_program_drafts SET workout_changed_version=6 WHERE subscription_id=1"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+        }
     }
 
     @Test

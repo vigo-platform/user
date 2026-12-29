@@ -137,7 +137,8 @@ public final class DynamicProgram {
             boolean exists,
             @JsonProperty("draft_version") int draftVersion,
             @JsonProperty("updated_at") Instant updatedAt,
-            @JsonProperty("has_unpublished_changes") boolean hasUnpublishedChanges) { }
+            @JsonProperty("has_unpublished_changes") boolean hasUnpublishedChanges,
+            @JsonProperty("unpublished_kinds") List<String> unpublishedKinds) { }
 
     // ---------- C2 / C3 draft views ----------
     public record DraftView(

@@ -6,6 +6,7 @@ import ir.vigoapp.user.dto.plan.DynamicProgram.AthleteDelivery;
 import ir.vigoapp.user.dto.plan.DynamicProgram.AthleteProgram;
 import ir.vigoapp.user.dto.plan.DynamicProgram.AssessmentInfo;
 import ir.vigoapp.user.dto.plan.DynamicProgram.DeliveryInfo;
+import ir.vigoapp.user.dto.plan.DynamicProgram.DraftDocument;
 import ir.vigoapp.user.dto.plan.DynamicProgram.DraftInfo;
 import ir.vigoapp.user.dto.plan.DynamicProgram.Overview;
 import ir.vigoapp.user.dto.plan.DynamicProgram.PublishResult;
@@ -87,14 +88,16 @@ public class DynamicProgramService {
         var header = store.draftHeader(subscriptionId);
         int draftVersion = header.map(ProgramStore.DraftHeader::draftVersion).orElse(0);
         boolean exists = draftVersion > 0;
-        boolean unpublished = false;
+        List<String> unpublishedKinds = List.of();
         if (exists) {
-            Integer publishedDraft = store.latestDynamicDraftVersion(subscriptionId).orElse(null);
-            unpublished = publishedDraft != null
-                    ? publishedDraft.intValue() != draftVersion
-                    : ProgramDocumentCodec.hasContent(store.loadDraft(subscriptionId));
+            var publishedVersions = store.publishedDraftVersions(subscriptionId);
+            unpublishedKinds = allowed.stream()
+                    .filter(kind -> header.get().changedVersion(kind) != null
+                            && header.get().changedVersion(kind) > publishedVersions.getOrDefault(kind, 0))
+                    .toList();
         }
-        var draft = new DraftInfo(exists, draftVersion, exists ? header.get().updatedAt() : null, unpublished);
+        var draft = new DraftInfo(exists, draftVersion, exists ? header.get().updatedAt() : null,
+                !unpublishedKinds.isEmpty(), unpublishedKinds);
 
         return new Overview(subscription.getSubscriptionId(), subscription.getPlanId(), subscription.getAthleteId(),
                 subscription.getAthleteDisplayName(), subscription.getPlanTitle(), status,
@@ -104,7 +107,8 @@ public class DynamicProgramService {
     // ------------------------------------------------------------------ C4 publish
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public PublishResult publish(long coachId, long subscriptionId, int expectedRevision, int draftVersion) {
+    public PublishResult publish(long coachId, long subscriptionId, int expectedRevision, int draftVersion,
+                                 List<String> selectedKinds) {
         var subscription = subscriptions.findByIdAndCoachId(subscriptionId, coachId).orElseThrow(ApiException::notFound);
         SubscriptionProgramService.requireLive(subscription.getStatus(), subscription.getStartsAt(),
                 subscription.getEndsAt(), Instant.now());
@@ -120,6 +124,23 @@ public class DynamicProgramService {
         }
         var allowed = entitlements.allowedKinds(subscriptionId, subscription.getPlanId());
         var document = store.loadDraft(subscriptionId);
+        if (selectedKinds != null) {
+            var nonEmpty = ProgramDocumentCodec.nonEmptyKinds(document);
+            for (String kind : selectedKinds) {
+                if (!allowed.contains(kind)) {
+                    throw ProgramProblem.conflict("PROGRAM_KIND_NOT_IN_PLAN", Map.of("kind", kind));
+                }
+                if (!nonEmpty.contains(kind)) {
+                    throw ProgramProblem.conflict("PROGRAM_EMPTY", Map.of("kind", kind));
+                }
+            }
+            // Validate and resolve catalogue references only for the selected sections.
+            // Unselected draft content stays private and cannot block this publication.
+            document = new DraftDocument(
+                    selectedKinds.contains("WORKOUT") ? document.workout() : null,
+                    selectedKinds.contains("NUTRITION") ? document.nutrition() : null,
+                    selectedKinds.contains("SUPPLEMENT") ? document.supplement() : null);
+        }
         for (String kind : ProgramDocumentCodec.KIND_ORDER) {
             if (sectionPresent(document, kind) && !allowed.contains(kind)) {
                 throw ProgramProblem.conflict("PROGRAM_KIND_NOT_IN_PLAN", Map.of("kind", kind));
@@ -151,7 +172,7 @@ public class DynamicProgramService {
         return new PublishResult(subscriptionId, revision, "DYNAMIC", kinds, publishedAt, header.assessmentRevision());
     }
 
-    private static boolean sectionPresent(ir.vigoapp.user.dto.plan.DynamicProgram.DraftDocument document, String kind) {
+    private static boolean sectionPresent(DraftDocument document, String kind) {
         return switch (kind) {
             case "WORKOUT" -> document.workout() != null;
             case "NUTRITION" -> document.nutrition() != null;

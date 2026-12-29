@@ -22,5 +22,8 @@ docs {
 
   Order: 61 (sets program_revision) -> 62 (sets draft_version) -> 63 (saves and increments
   draft_version) -> 67 (publishes and increments program_revision) -> 68/69 -> 70/71.
+  67 defaults to WORKOUT only. Repeat with NUTRITION and SUPPLEMENT or select multiple
+  kinds in the same request; the draft_version stays unchanged between publications.
+  Refetch 61 for draft.unpublished_kinds and the latest delivery per service.
   Programs are stored in the User database as rows; nothing is uploaded to Storage.
 }

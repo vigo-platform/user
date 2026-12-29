@@ -300,6 +300,45 @@ The legacy top-level `file_id` input is supported only if there is exactly one r
 
 Shared document replacement affects all currently active subscribers; S54 cannot detach a document protected by the existing live-delivery rule. A shared document is not a personal file and is not required for publication or delivery.
 
+### Selective dynamic program publication (61–70)
+
+For structured programs (requires the dynamic-program feature flag), request 63 uses
+`PUT /api/v1/coaches/me/subscriptions/{subscription_id}/program/draft` to replace the
+whole private draft. Keep all sections that should remain in the draft; omitted sections
+are removed. Saving does not deliver anything or change existing publications.
+
+Request 67 uses `POST /api/v1/coaches/me/subscriptions/{subscription_id}/program/publish`.
+To publish only the workout section from the stored draft, send:
+
+```json
+{
+  "expected_revision": 3,
+  "draft_version": 2,
+  "kinds": ["WORKOUT"]
+}
+```
+
+`kinds` is an optional nonempty array of unique codes: `WORKOUT`, `NUTRITION`,
+`SUPPLEMENT`. Select one or multiple; omitted preserves the previous behavior
+(publish all publishable sections). Explicit null, an empty array, duplicates or
+unknown codes return 400 `VALIDATION_FAILED`. Any selected kind outside the plan
+returns 409 `PROGRAM_KIND_NOT_IN_PLAN`; any selected kind without publishable content
+returns 409 `PROGRAM_EMPTY` with `data.kind`. The selection is atomic, and only selected
+sections are revalidated and snapshotted for an explicit selection.
+
+Publish returns 201, the next global program revision, and the published `kinds`.
+Unselected drafts and their current deliveries (including files) are untouched. For
+another publication from the same saved draft, reuse its `draft_version` and the new
+`program_revision` as `expected_revision`. Refresh 61/62 on optimistic-lock conflicts.
+
+Request 61 exposes `draft.unpublished_kinds` (allowed, nonempty sections not yet
+published since their last saved change); `has_unpublished_changes` is true exactly
+when that list is nonempty. Updating one section does not mark untouched sections as
+unpublished. Clearing a draft section does not revoke a previous delivery.
+Request 70 returns the latest revision at the top level and all current service
+deliveries in `deliveries` (possibly from different revisions or sources). Render
+the current programs from `deliveries`, not only the latest revision's content.
+
 ### Upload limits
 
 Use multipart with a single part named `file`. Let the HTTP client configure boundary. Personal/shared document upload: max 20 MiB per file, 21 MiB request, two simultaneous uploads per service instance, 15-second body deadline. Supported document formats include PDF, PNG, JPG/JPEG, XLSX, DOCX and TXT; content must match the type. Profile image max 20 MiB, supported actual image content required. Never supply another owner's UUID.
