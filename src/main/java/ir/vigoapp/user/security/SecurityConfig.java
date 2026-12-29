@@ -1,5 +1,7 @@
 package ir.vigoapp.user.security;
+import ir.vigoapp.user.api.finance.CoachFinanceController;
 import ir.vigoapp.user.api.plan.SubscriptionAssessmentController;
+import ir.vigoapp.user.api.plan.SubscriptionBasicInfoController;
 import ir.vigoapp.user.api.plan.SubscriptionProgramUploadController;
 import ir.vigoapp.user.domain.*;
 import ir.vigoapp.user.dto.Envelope;
@@ -72,6 +74,14 @@ public class SecurityConfig {
       .requestMatchers(GET,"/api/v1/users/me/subscriptions/{subscription_id}/program").hasRole("ATHLETE");
     }
     a
+    .requestMatchers(GET,SubscriptionBasicInfoController.ATHLETE_PATH).hasRole("ATHLETE")
+    .requestMatchers(PUT,SubscriptionBasicInfoController.ATHLETE_PATH).hasRole("ATHLETE")
+    .requestMatchers(GET,SubscriptionBasicInfoController.COACH_PATH).hasRole("COACH")
+    .requestMatchers(GET,SubscriptionBasicInfoController.COACH_HISTORY_PATH).hasRole("COACH")
+    .requestMatchers(PUT,SubscriptionBasicInfoController.COACH_PATH).hasRole("COACH")
+    .requestMatchers(GET,CoachFinanceController.PATH).hasRole("COACH")
+    .requestMatchers(POST,CoachFinanceController.PATH+"/manual",
+     CoachFinanceController.PATH+"/manual/{receiptId}/reverse").hasRole("COACH")
     .requestMatchers(GET,"/api/v1/coaches/me/dashboard").hasRole("COACH")
     .requestMatchers(GET,"/api/v1/users/me/dashboard").hasRole("ATHLETE")
     .requestMatchers(GET,"/api/v1/admin/dashboard").hasRole("ADMIN")
@@ -91,7 +101,8 @@ public class SecurityConfig {
     .requestMatchers(GET,"/api/v1/users/me/subscriptions").hasRole("ATHLETE")
     .requestMatchers(POST,"/api/v1/coaches/me/athletes/{athleteId}/subscriptions").hasRole("COACH")
     .requestMatchers(PATCH,"/api/v1/coaches/me/subscriptions/{id}",
-     "/api/v1/coaches/me/subscriptions/{id}/cancel").hasRole("COACH")
+     "/api/v1/coaches/me/subscriptions/{id}/cancel",
+     "/api/v1/coaches/me/subscriptions/{id}/end").hasRole("COACH")
     .requestMatchers(GET,"/api/v1/coaches/me/subscriptions",
      "/api/v1/coaches/me/subscriptions/{id}", "/api/v1/coaches/me/athletes/{athleteId}/subscriptions",
      "/api/v1/coaches/me/athletes/{athleteId}/programs/latest",
@@ -124,6 +135,7 @@ public class SecurityConfig {
     .requestMatchers(POST,"/api/v1/coaches/me/plans/{plan_id}/unarchive").hasRole("COACH")
     .requestMatchers(GET,"/api/v1/users/me").authenticated()
     .requestMatchers(PUT,"/api/v1/users/me").authenticated()
+    .requestMatchers(PUT,"/api/v1/users/me/2fa/enable","/api/v1/users/me/2fa/disable").hasAnyRole("COACH","ATHLETE")
     .requestMatchers(POST,"/api/v1/coaches/me/profile").hasRole("ATHLETE")
     .requestMatchers(GET,"/api/v1/coaches/me").hasAnyRole("ATHLETE","COACH")
     .requestMatchers(PUT,"/api/v1/coaches/me").hasAnyRole("ATHLETE","COACH")

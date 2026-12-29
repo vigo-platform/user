@@ -124,7 +124,7 @@ class JwtSecurityTest {
   String purchase = "/api/v1/users/me/plans/10/purchase";
   String subscriptions = "/api/v1/users/me/subscriptions";
   var key = UUID.randomUUID();
-  when(purchases.purchase(ID, 10, key)).thenReturn(new Purchase(55));
+  when(purchases.purchase(ID, 10, key, null)).thenReturn(new Purchase(55));
   when(purchases.list(eq(ID), anyBoolean(), anyInt(), anyInt()))
     .thenReturn(new Views.Paged<>(0, 20, 0, 0, List.of()));
 
@@ -154,7 +154,7 @@ class JwtSecurityTest {
   String coach = "Bearer " + good("COACH");
   mvc.perform(post(purchase).header("Authorization", coach).header("Idempotency-Key", key)).andExpect(status().isForbidden());
   mvc.perform(get(subscriptions).header("Authorization", coach)).andExpect(status().isForbidden());
-  verify(purchases).purchase(ID, 10, key);
+  verify(purchases).purchase(ID, 10, key, null);
   verify(purchases).list(ID, true, 0, 20);
   verify(purchases).list(ID, false, 0, 20);
   verifyNoMoreInteractions(purchases);
@@ -294,9 +294,32 @@ class JwtSecurityTest {
   var jwt=new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).type(new JOSEObjectType("at+jwt")).build(),claims);
   jwt.sign(new RSASSASigner((RSAPrivateKey)key.getPrivate()));return jwt.serialize();
  }
+ @Test void twoFactorRoutesOnlyAllowTheAuthenticatedAthleteOrCoach()throws Exception{
+  String enable="/api/v1/users/me/2fa/enable",disable="/api/v1/users/me/2fa/disable";
+  when(profiles.setTwoFactor(ID,true)).thenReturn(new Views.TwoFactor(true));
+  when(profiles.setTwoFactor(ID,false)).thenReturn(new Views.TwoFactor(false));
+  for(var path:List.of(enable,disable)){
+   mvc.perform(put(path)).andExpect(status().isUnauthorized());
+   mvc.perform(put(path).header("Authorization","Bearer "+good("ADMIN"))).andExpect(status().isForbidden());
+  }
+  for(var role:List.of(Role.ATHLETE,Role.COACH)){
+   users.findById(ID).orElseThrow().setRole(role);
+   var token="Bearer "+good(role.name());
+   mvc.perform(put(enable).header("Authorization",token).header("X-User-Id","42"))
+    .andExpect(status().isOk()).andExpect(jsonPath("$.data.twoFactorEnabled").value(true));
+   mvc.perform(put(disable).header("Authorization",token))
+    .andExpect(status().isOk()).andExpect(jsonPath("$.data.twoFactorEnabled").value(false));
+  }
+  users.findById(ID).orElseThrow().setRole(Role.ADMIN);
+  for(var path:List.of(enable,disable))
+   mvc.perform(put(path).header("Authorization","Bearer "+good("ADMIN"))).andExpect(status().isForbidden());
+  verify(profiles,times(2)).setTwoFactor(ID,true);
+  verify(profiles,times(2)).setTwoFactor(ID,false);
+ }
  @Test void validRealSignedTokenAndSpoofedIdentityIgnored()throws Exception{
   mvc.perform(get("/api/v1/users/me").header("Authorization","Bearer "+good("ATHLETE")).header("X-User-Id",UUID.randomUUID()).header("X-User-Role","ADMIN"))
    .andExpect(status().isOk()).andExpect(jsonPath("$.data.userId").value(ID))
+   .andExpect(jsonPath("$.data.twoFactorEnabled").value(false))
    .andExpect(jsonPath("$.data.user_id").doesNotHaveJsonPath())
    .andExpect(jsonPath("$.messageFa").isNotEmpty()).andExpect(jsonPath("$.message_fa").doesNotHaveJsonPath())
    .andExpect(jsonPath("$.data.passwordHash").doesNotExist())

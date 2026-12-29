@@ -55,7 +55,7 @@ public class SubscriptionProgramUploadService {
         var access = subscriptions.findProgramAccessByIdAndCoachIdAndDeletedAtIsNull(subscriptionId, coachId)
                 .orElseThrow(ApiException::notFound);
         SubscriptionProgramService.requireLive(access.getStatus(), access.getStartsAt(), access.getEndsAt(), Instant.now());
-        programs.requireAssessment(subscriptionId);
+        programs.requireProgramPrerequisites(subscriptionId);
         serviceCode(subscriptionId, service);
     }
 
@@ -159,7 +159,7 @@ public class SubscriptionProgramUploadService {
         if (coach.getStatus() != AccountStatus.ACTIVE || coach.getRole() != Role.COACH) throw ApiException.forbidden();
         SubscriptionProgramService.requireLive(subscription.getStatus(), subscription.getStartsAt(),
                 subscription.getEndsAt(), Instant.now());
-        programs.requireAssessment(subscriptionId);
+        programs.requireProgramPrerequisites(subscriptionId);
     }
 
     private static UUID validateUpload(FileMetadata stored, long coachId, StagedFile file, FilePurpose purpose) {

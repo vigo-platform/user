@@ -16,7 +16,8 @@ auth:bearer {
 
 body:json {
   {
-    "idempotencyKey": "{{purchase_key}}"
+    "idempotencyKey": "{{purchase_key}}",
+    "basicInfo": {"ageYears": 28, "heightCm": 178.5, "weightKg": 75.2}
   }
 }
 
@@ -38,7 +39,7 @@ tests {
 
 docs {
   Set USER_PURCHASE_PLAN_ID and USER_PURCHASE_KEY in the local environment.
-  Reuse the UUID when retrying the same purchase.
+  Reuse the UUID and the same basicInfo when retrying the same purchase. New purchases require all three fields before payment.
   APP_ASSESSMENT_ENABLED=true is required for a new checkout; 409 ASSESSMENT_DISABLED otherwise.
   409 ASSESSMENT_SCOPE_UNAVAILABLE when a valid scope cannot be captured.
 }

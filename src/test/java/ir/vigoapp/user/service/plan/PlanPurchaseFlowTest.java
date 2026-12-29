@@ -24,6 +24,8 @@ import tools.jackson.databind.JsonNode;
 import ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus;
 import ir.vigoapp.user.dto.plan.PlanPurchases.Subscription;
 import ir.vigoapp.user.entity.plan.subscription.PlanPurchase;
+import ir.vigoapp.user.entity.plan.subscription.AthleteBasicInfo;
+import java.math.BigDecimal;
 import ir.vigoapp.user.entity.UserAccount;
 import ir.vigoapp.user.grpc.UserGrpcEndpoint;
 import ir.vigoapp.user.repository.CoachPlanRepository;
@@ -73,6 +75,7 @@ class PlanPurchaseFlowTest {
     private static EmbeddedPostgres postgres;
     private static LocalContainerEntityManagerFactoryBean entityManagerFactory;
     private static JdbcTemplate db;
+    private static final AthleteBasicInfo BASIC_INFO = new AthleteBasicInfo(29, new BigDecimal("178.5"), new BigDecimal("75.2"));
     private static final long ATHLETE = 1;
     private static final long OTHER_ATHLETE = 2;
     private static final long PLAN = 10;
@@ -161,10 +164,33 @@ class PlanPurchaseFlowTest {
     }
 
     @Test
+    void basicInfoIsRequiredBeforeOrderAndCopiedAtSettlement() {
+        var key = UUID.randomUUID();
+        assertThatThrownBy(() -> purchases.purchase(ATHLETE, PLAN, key, null))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code).isEqualTo("BASIC_INFO_REQUIRED"));
+        verifyNoInteractions(orders);
+        when(orders.create(any())).thenReturn(9906L);
+        purchases.purchase(ATHLETE, PLAN, key, BASIC_INFO);
+        var equivalent = new AthleteBasicInfo(29, new BigDecimal("178.50"), new BigDecimal("75.20"));
+        assertThat(purchases.purchase(ATHLETE, PLAN, key, equivalent).orderId()).isEqualTo(9906L);
+        assertThatThrownBy(() -> purchases.purchase(ATHLETE, PLAN, key,
+                new AthleteBasicInfo(29, new BigDecimal("178.5"), new BigDecimal("76"))))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code).isEqualTo("PURCHASE_KEY_REUSED"));
+        verify(orders, times(1)).create(any());
+        purchases.activate(referenceOf(ATHLETE, PLAN), 9906L, Instant.now().minusSeconds(1));
+        var row = purchases.list(ATHLETE, true, 0, 20).content().getFirst();
+        assertThat(row.basicInfoStatus()).isEqualTo("COMPLETED");
+        assertThat(row.basicInfoResponder()).isEqualTo("ATHLETE");
+        assertThat(row.assessmentStatus()).isEqualTo("REQUIRED");
+        assertThat(db.queryForObject("SELECT basic_weight_kg FROM plan_subscriptions WHERE id=?", BigDecimal.class,
+                row.subscriptionId())).isEqualByComparingTo("75.2");
+    }
+
+    @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
     void signedNotificationCommandsRetryWithTheSameKeyPayloadAndHeader() throws Exception {
         when(orders.create(any())).thenReturn(9903L);
-        purchases.purchase(ATHLETE, PLAN, UUID.randomUUID());
+        purchases.purchase(ATHLETE, PLAN, UUID.randomUUID(), BASIC_INFO);
         purchases.activate(referenceOf(ATHLETE, PLAN), 9903L, Instant.now().minusSeconds(1));
         KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
         when(kafka.send(any(ProducerRecord.class)))
@@ -203,9 +229,9 @@ class PlanPurchaseFlowTest {
     }
 
     @Test
-    void notificationOutboxFailureRollsBackSettlementAndRetryStagesOnce() {
+    void notificationOutboxFailurePreservesSettlementEvidenceAndRetryStagesOnce() {
         when(orders.create(any())).thenReturn(9904L);
-        purchases.purchase(ATHLETE, PLAN, UUID.randomUUID());
+        purchases.purchase(ATHLETE, PLAN, UUID.randomUUID(), BASIC_INFO);
         long reference = referenceOf(ATHLETE, PLAN);
         db.execute("alter table outbox add constraint reject_notification check (topic <> 'notification.commands.v2')");
         try {
@@ -213,6 +239,10 @@ class PlanPurchaseFlowTest {
                     .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
             assertThat(purchases.list(ATHLETE, true, 0, 20).content()).isEmpty();
             assertThat(notificationPayloads()).isEmpty();
+            assertThat(db.queryForObject("SELECT settlement_kind FROM plan_purchases WHERE id=?", String.class, reference))
+                    .isEqualTo("TEST");
+            assertThat(db.queryForObject("SELECT activation_status FROM coach_finance_payments WHERE source='VIGO' AND id=9904", String.class))
+                    .isEqualTo("PENDING");
         } finally {
             db.execute("alter table outbox drop constraint reject_notification");
         }
@@ -235,12 +265,12 @@ class PlanPurchaseFlowTest {
             return 9001L;
         });
 
-        assertThatThrownBy(() -> purchases.purchase(ATHLETE, PLAN, key))
+        assertThatThrownBy(() -> purchases.purchase(ATHLETE, PLAN, key, BASIC_INFO))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code).isEqualTo("ORDER_UNAVAILABLE"));
         db.update("update coach_plans set title = 'Edited plan', price = 120000, is_archived = true where id = 10");
-        var result = purchases.purchase(ATHLETE, PLAN, key);
+        var result = purchases.purchase(ATHLETE, PLAN, key, BASIC_INFO);
         assertThat(result.orderId()).isEqualTo(9001);
-        assertThat(purchases.purchase(ATHLETE, PLAN, key)).isEqualTo(result);
+        assertThat(purchases.purchase(ATHLETE, PLAN, key, BASIC_INFO)).isEqualTo(result);
         verify(orders, times(2)).create(any());
         assertThat(db.queryForObject("select count(*) from plan_subscriptions", Long.class)).isZero();
         assertThat(db.queryForObject("select count(*) from plan_purchase_assessment_scopes", Long.class)).isEqualTo(1);
@@ -280,11 +310,11 @@ class PlanPurchaseFlowTest {
             return 9001L;
         });
         try (var pool = Executors.newFixedThreadPool(2)) {
-            var first = pool.submit(() -> purchases.purchase(ATHLETE, PLAN, key));
-            var second = pool.submit(() -> purchases.purchase(ATHLETE, PLAN, key));
+            var first = pool.submit(() -> purchases.purchase(ATHLETE, PLAN, key, BASIC_INFO));
+            var second = pool.submit(() -> purchases.purchase(ATHLETE, PLAN, key, BASIC_INFO));
             assertThat(first.get(15, TimeUnit.SECONDS)).isEqualTo(second.get(15, TimeUnit.SECONDS));
         }
-        assertThatThrownBy(() -> purchases.purchase(ATHLETE, 11, key))
+        assertThatThrownBy(() -> purchases.purchase(ATHLETE, 11, key, BASIC_INFO))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code).isEqualTo("PURCHASE_KEY_REUSED"));
         assertThat(db.queryForObject("select count(*) from plan_purchases", Long.class)).isEqualTo(1);
     }
@@ -308,7 +338,7 @@ class PlanPurchaseFlowTest {
                 assertThat(second.get(15, TimeUnit.SECONDS)).isEqualTo(Empty.getDefaultInstance());
                 return 9001L;
             });
-            assertThat(purchases.purchase(ATHLETE, PLAN, UUID.randomUUID()).orderId()).isEqualTo(9001);
+            assertThat(purchases.purchase(ATHLETE, PLAN, UUID.randomUUID(), BASIC_INFO).orderId()).isEqualTo(9001);
             assertThat(purchases.list(ATHLETE, true, 0, 20).content()).singleElement().satisfies(row -> {
                 assertThat(row.startsAt()).isEqualTo(settledAt);
                 assertThat(row.endsAt()).isEqualTo(settledAt.plus(30, ChronoUnit.DAYS));
@@ -323,12 +353,12 @@ class PlanPurchaseFlowTest {
     void softDeletedPurchaseCanBeBoughtAgainAndSettlementReplayDoesNotRestoreAccess() {
         when(orders.create(any())).thenReturn(9801L, 9802L);
         var oldKey = UUID.randomUUID();
-        purchases.purchase(ATHLETE, PLAN, oldKey);
+        purchases.purchase(ATHLETE, PLAN, oldKey, BASIC_INFO);
         long oldReference = referenceOf(ATHLETE, PLAN);
         Instant settled = Instant.now().minusSeconds(5);
         purchases.activate(oldReference, 9801L, settled);
         long oldTerm = purchases.list(ATHLETE, true, 0, 20).content().getFirst().subscriptionId();
-        assertThatThrownBy(() -> purchases.purchase(ATHLETE, PLAN, UUID.randomUUID()))
+        assertThatThrownBy(() -> purchases.purchase(ATHLETE, PLAN, UUID.randomUUID(), BASIC_INFO))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code).isEqualTo("PLAN_PURCHASE_ALREADY_OPEN"));
         db.update("update plan_subscriptions set status='CANCELLED', deleted_at=now(), updated_at=now() where id=?", oldTerm);
         assertThat(purchases.list(ATHLETE, true, 0, 20).content()).isEmpty();
@@ -339,8 +369,8 @@ class PlanPurchaseFlowTest {
         var notificationsBefore = notificationPayloads().size();
         purchases.activate(oldReference, 9801L, settled);
         assertThat(notificationPayloads()).hasSize(notificationsBefore);
-        assertThat(purchases.purchase(ATHLETE, PLAN, oldKey).orderId()).isEqualTo(9801);
-        assertThat(purchases.purchase(ATHLETE, PLAN, UUID.randomUUID()).orderId()).isEqualTo(9802);
+        assertThat(purchases.purchase(ATHLETE, PLAN, oldKey, BASIC_INFO).orderId()).isEqualTo(9801);
+        assertThat(purchases.purchase(ATHLETE, PLAN, UUID.randomUUID(), BASIC_INFO).orderId()).isEqualTo(9802);
         long nextReference = db.queryForObject("select id from plan_purchases where order_id=9802", Long.class);
         purchases.activate(nextReference, 9802L, Instant.now().minusSeconds(1));
         purchases.activate(oldReference, 9801L, settled);
@@ -353,24 +383,63 @@ class PlanPurchaseFlowTest {
     }
 
     @Test
+    void earlyEndedPurchaseRemainsInHistoryAndCanBeBoughtAgainWithoutResurrection() {
+        when(orders.create(any())).thenReturn(9801L, 9802L);
+        var key = UUID.randomUUID();
+        purchases.purchase(ATHLETE, PLAN, key, BASIC_INFO);
+        long oldReference = referenceOf(ATHLETE, PLAN);
+        Instant settled = Instant.now().minusSeconds(5);
+        purchases.activate(oldReference, 9801L, settled);
+        var old = purchases.list(ATHLETE, true, 0, 20).content().getFirst();
+        assertThat(old.scheduledEndsAt()).isEqualTo(old.endsAt());
+        assertThat(old.endReason()).isNull();
+        assertThat(old.endedAt()).isNull();
+        db.update("""
+                update plan_subscriptions set scheduled_ends_at=ends_at, ends_at=now(),
+                    status='EXPIRED', updated_at=now() where id=?
+                """, old.subscriptionId());
+        var history = purchases.list(ATHLETE, false, 0, 20).content().getFirst();
+        assertThat(history.status()).isEqualTo(SubscriptionStatus.EXPIRED);
+        assertThat(history.endReason()).isEqualTo(ir.vigoapp.user.domain.plan.subscription.SubscriptionLifecycle.EndReason.COACH_ENDED);
+        assertThat(history.endedAt()).isEqualTo(history.endsAt()).isBefore(old.endsAt());
+        assertThat(history.scheduledEndsAt()).isEqualTo(old.endsAt());
+        assertThat(purchases.list(ATHLETE, true, 0, 20).content()).isEmpty();
+        assertThatThrownBy(() -> assessments.athlete(ATHLETE, old.subscriptionId())).hasMessage("SUBSCRIPTION_NOT_ACTIVE");
+        assertThatThrownBy(() -> assessments.write(ATHLETE, old.subscriptionId(), Map.of())).hasMessage("SUBSCRIPTION_NOT_ACTIVE");
+        var notificationsBefore = notificationPayloads().size();
+        purchases.activate(oldReference, 9801L, settled);
+        assertThat(notificationPayloads()).hasSize(notificationsBefore);
+        assertThat(purchases.purchase(ATHLETE, PLAN, key, BASIC_INFO).orderId()).isEqualTo(9801);
+        assertThat(purchases.purchase(ATHLETE, PLAN, UUID.randomUUID(), BASIC_INFO).orderId()).isEqualTo(9802);
+        long nextReference = db.queryForObject("select id from plan_purchases where order_id=9802", Long.class);
+        purchases.activate(nextReference, 9802L, Instant.now().minusSeconds(1));
+        purchases.activate(oldReference, 9801L, settled);
+        assertThat(purchases.list(ATHLETE, true, 0, 20).content()).singleElement().satisfies(term -> {
+            assertThat(term.subscriptionId()).isNotEqualTo(old.subscriptionId());
+            assertThat(term.orderId()).isEqualTo(9802);
+        });
+        assertThat(purchases.list(ATHLETE, false, 0, 20).content()).containsExactly(history);
+    }
+
+    @Test
     void athleteWithAnActiveCoachCanBuyFromAnotherCoach() {
         activeSubscription(ATHLETE, 3);
         when(orders.create(any())).thenReturn(9102L);
-        assertThat(purchases.purchase(ATHLETE, SECOND_COACH_PLAN, UUID.randomUUID()).orderId()).isEqualTo(9102);
+        assertThat(purchases.purchase(ATHLETE, SECOND_COACH_PLAN, UUID.randomUUID(), BASIC_INFO).orderId()).isEqualTo(9102);
     }
 
     @Test
     void theSameCoachMayHoldMoreThanOnePlan() {
         activeSubscription(ATHLETE, 3);
         when(orders.create(any())).thenReturn(9002L);
-        assertThat(purchases.purchase(ATHLETE, 11, UUID.randomUUID()).orderId()).isEqualTo(9002L);
+        assertThat(purchases.purchase(ATHLETE, 11, UUID.randomUUID(), BASIC_INFO).orderId()).isEqualTo(9002L);
     }
 
     @Test
     void independentCoachesCanBothSettleAndReplay() {
         when(orders.create(any())).thenReturn(9101L, 9102L);
-        var first = purchases.purchase(ATHLETE, PLAN, UUID.randomUUID());
-        var second = purchases.purchase(ATHLETE, SECOND_COACH_PLAN, UUID.randomUUID());
+        var first = purchases.purchase(ATHLETE, PLAN, UUID.randomUUID(), BASIC_INFO);
+        var second = purchases.purchase(ATHLETE, SECOND_COACH_PLAN, UUID.randomUUID(), BASIC_INFO);
         assertThat(first.orderId()).isEqualTo(9101L);
         assertThat(second.orderId()).isEqualTo(9102L);
 
@@ -396,11 +465,11 @@ class PlanPurchaseFlowTest {
         db.update("insert into coach_plan_features(plan_id,feature_id) select 10,id from plan_feature_catalog where code='HOME_WORKOUT_ADAPTATION'");
         when(orders.create(any())).thenReturn(9901L);
         var key = UUID.randomUUID();
-        purchases.purchase(ATHLETE, PLAN, key);
+        purchases.purchase(ATHLETE, PLAN, key, BASIC_INFO);
         // A coach edit between checkout and settlement must not change the quoted questions.
         db.update("delete from coach_plan_includes where plan_id=10");
         db.update("delete from coach_plan_features where plan_id=10");
-        purchases.purchase(ATHLETE, PLAN, key);
+        purchases.purchase(ATHLETE, PLAN, key, BASIC_INFO);
         assertThat(db.queryForObject("select count(*) from plan_purchase_assessment_scopes", Long.class)).isEqualTo(1);
         assertThat(purchases.list(ATHLETE, true, 0, 20).content()).isEmpty();
         var settledAt = Instant.now().minusSeconds(5);
@@ -444,7 +513,7 @@ class PlanPurchaseFlowTest {
 
         includeWorkout(11);
         when(orders.create(any())).thenReturn(9902L);
-        purchases.purchase(ATHLETE, 11, UUID.randomUUID());
+        purchases.purchase(ATHLETE, 11, UUID.randomUUID(), BASIC_INFO);
         purchases.activate(referenceOf(ATHLETE, 11), 9902L, settledAt);
         long secondPlan = subscriptionId(ATHLETE, 11);
         assertThat(assessments.athlete(ATHLETE, secondPlan).status()).isEqualTo("NOT_STARTED");
@@ -468,11 +537,11 @@ class PlanPurchaseFlowTest {
     void newCheckoutNeverCreatesAnOrderWithoutAssessment() {
         var key = UUID.randomUUID();
         store.setAssessmentEnabled("false");
-        assertThatThrownBy(() -> purchases.purchase(ATHLETE, PLAN, key))
+        assertThatThrownBy(() -> purchases.purchase(ATHLETE, PLAN, key, BASIC_INFO))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code).isEqualTo("ASSESSMENT_DISABLED"));
         store.setAssessmentEnabled("true");
         db.update("delete from coach_plan_includes where plan_id = ?", PLAN);
-        assertThatThrownBy(() -> purchases.purchase(ATHLETE, PLAN, key))
+        assertThatThrownBy(() -> purchases.purchase(ATHLETE, PLAN, key, BASIC_INFO))
                 .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.code).isEqualTo("ASSESSMENT_SCOPE_UNAVAILABLE"));
         assertThat(db.queryForObject("select count(*) from plan_purchases", Long.class)).isZero();
         verifyNoInteractions(orders);
@@ -482,10 +551,10 @@ class PlanPurchaseFlowTest {
     void assessmentNeverCreatesASnapshotForAPreviousPurchase() {
         when(orders.create(any())).thenReturn(9910L);
         var key = UUID.randomUUID();
-        purchases.purchase(ATHLETE, PLAN, key);
+        purchases.purchase(ATHLETE, PLAN, key, BASIC_INFO);
         // Simulate a checkout from the old version that did not capture a scope.
         db.update("delete from plan_purchase_assessment_scopes");
-        purchases.purchase(ATHLETE, PLAN, key);
+        purchases.purchase(ATHLETE, PLAN, key, BASIC_INFO);
         purchases.activate(referenceOf(ATHLETE, PLAN), 9910L, Instant.now().minusSeconds(5));
         long id = subscriptionId(ATHLETE, PLAN);
         assertThatThrownBy(() -> assessments.athlete(ATHLETE, id)).hasMessage("ASSESSMENT_SCOPE_UNAVAILABLE");
@@ -500,7 +569,7 @@ class PlanPurchaseFlowTest {
         store.setAssessmentEnabled("true");
         includeWorkout(PLAN);
         when(orders.create(any())).thenReturn(9920L);
-        purchases.purchase(ATHLETE, PLAN, UUID.randomUUID());
+        purchases.purchase(ATHLETE, PLAN, UUID.randomUUID(), BASIC_INFO);
         purchases.activate(referenceOf(ATHLETE, PLAN), 9920L, Instant.now().minusSeconds(5));
         long id = subscriptionId(ATHLETE, PLAN);
 

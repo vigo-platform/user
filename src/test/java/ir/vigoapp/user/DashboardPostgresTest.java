@@ -58,7 +58,16 @@ class DashboardPostgresTest {
             Flyway.configure().dataSource(source).target("37").load().migrate();
             assertThat(db.queryForList(statuses)).isEqualTo(before);
             assertThat(db.queryForList(current)).isEqualTo(deliveries);
+            Flyway.configure().dataSource(source).target("38").load().migrate();
+            assertThat(db.queryForList(statuses)).isEqualTo(before);
+            assertThat(db.queryForList(current)).isEqualTo(deliveries);
+            assertThat(db.queryForObject("SELECT count(*) FROM plan_subscriptions WHERE basic_info_required", Long.class)).isZero();
 
+
+            Flyway.configure().dataSource(source).target("39").load().migrate();
+            assertThat(db.queryForList(statuses)).isEqualTo(before);
+            assertThat(db.queryForList(current)).isEqualTo(deliveries);
+            assertThat(db.queryForObject("SELECT count(*) FROM plan_subscriptions WHERE scheduled_ends_at IS NOT NULL", Long.class)).isZero();
 
             // Include substantial unrelated history, as on a shared deployment.
             db.execute("""
@@ -86,13 +95,30 @@ class DashboardPostgresTest {
             assertThat(athlete.actions().pendingAssessments()).isOne();
             assertThat(athlete.actions().pendingPrograms()).isEqualTo(2);
             assertThat(dashboard.recentPrograms(2, at)).hasSize(3);
-            db.update("UPDATE plan_subscriptions SET status='CANCELLED', deleted_at=now() WHERE id IN (1,5)");
+            db.update("""
+                    UPDATE plan_subscriptions SET scheduled_ends_at=ends_at, ends_at=now(), status='EXPIRED'
+                    WHERE id=1
+                    """);
+            assertThat(dashboard.coachStats(1, at, soon).activeSubscriptions()).isEqualTo(4);
+            assertThat(dashboard.athleteStats(2, at, soon).stats().activeSubscriptions()).isEqualTo(4);
+            assertThat(dashboard.recentPrograms(2, at)).hasSize(2);
+            assertThat(db.queryForList(current)).containsAll(deliveries);
+            db.update("UPDATE plan_subscriptions SET status='CANCELLED', deleted_at=now() WHERE id=5");
             assertThat(dashboard.coachStats(1, at, soon).activeSubscriptions()).isEqualTo(3);
             assertThat(dashboard.athleteStats(2, at, soon).stats().activeSubscriptions()).isEqualTo(3);
             assertThat(dashboard.athleteStats(2, at, soon).actions().pendingAssessments()).isZero();
             assertThat(dashboard.recentPrograms(2, at)).hasSize(2);
             assertThat(db.queryForList(current)).containsAll(deliveries);
 
+            Flyway.configure().dataSource(source).target("40").load().migrate();
+            // The deleted-but-previously-settled checkout survives migration, but
+            // historical evidence cannot distinguish test from real payments.
+            assertThat(db.queryForObject("SELECT settlement_kind FROM plan_purchases WHERE id=1", String.class))
+                    .isEqualTo("UNKNOWN");
+            assertThat(db.queryForObject("SELECT count(*) FROM coach_finance_payments WHERE coach_id=1 AND source='VIGO'", Long.class))
+                    .isOne();
+            assertThat(db.queryForObject("SELECT activation_status FROM coach_finance_payments WHERE id=100 AND source='VIGO'", String.class))
+                    .isEqualTo("ACTIVATED");
         }
     }
 }

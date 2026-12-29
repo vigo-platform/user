@@ -8,6 +8,7 @@ vars:pre-request {
   roster_athlete_id: {{process.env.USER_ROSTER_ATHLETE_ID}}
   assignment_key: {{process.env.USER_ASSIGNMENT_KEY}}
   delete_subscription_id: {{process.env.USER_DELETE_SUBSCRIPTION_ID}}
+  end_subscription_id: {{process.env.USER_END_SUBSCRIPTION_ID}}
   cancel_subscription_id: {{process.env.USER_CANCEL_SUBSCRIPTION_ID}}
   program_service: WORKOUT
   plan_id: {{process.env.USER_SHARED_PLAN_ID}}
@@ -30,6 +31,7 @@ docs {
   
   For manual enrollment use 55 with USER_ROSTER_ATHLETE_ID, USER_SHARED_PLAN_ID
   and a fresh UUID in USER_ASSIGNMENT_KEY. Use 56 to review this athlete's terms. Use 60 to read the latest published program.
+  Use 91 to read the athlete's measurement history for charting (coach only).
   Set USER_PROGRAM_SUBSCRIPTION_ID explicitly and run 57 or the matching page in 46.
   Wait for can_send_program, then run 47 for just the services to add or replace.
   Set program_service and program_file_path above for each upload. Use 50 to list,
@@ -37,5 +39,5 @@ docs {
   one service. Repeat 57 and 47 for replacement. The shared guide (53) is optional.
   To resume a draft, copy the service and file_id pairs from 50 into program_files
   as a JSON array in runtime variables after selecting a subscription in 57.
-  52, 54, 59 and S87 require explicit, separate target IDs. Never commit tokens.
+  52, 54, 59, S87 and S90 require explicit, separate target IDs. Never commit tokens.
 }

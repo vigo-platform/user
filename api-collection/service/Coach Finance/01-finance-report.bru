@@ -1,0 +1,47 @@
+meta {
+  name: 01 Unified payment report
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/finance/payments?source=ALL&from={{finance_from}}&to={{finance_to}}&granularity=DAY&page=0&size=20&athletePage=0&athleteSize=20
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:pre-request {
+  const end = new Date();
+  const start = new Date(end.getTime() - 7 * 86400000);
+  bru.setVar("finance_from", start.toISOString());
+  bru.setVar("finance_to", end.toISOString());
+}
+
+tests {
+  test("Unified financial report and exact totals", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.currency).to.equal("IRR");
+    expect(data.series.timezone).to.equal("Asia/Tehran");
+    expect(data.summary.count).to.equal(data.payments.totalElements);
+    const amounts = ["totalReceivedAmount", "manualGrossAmount", "manualReversedAmount", "manualNetAmount", "vigoRealAmount", "vigoTestAmount", "vigoUnknownAmount"];
+    for (const key of amounts) {
+      expect(data.summary[key]).to.match(/^\d+$/);
+      expect(data.series.buckets.reduce((sum, b) => sum + BigInt(b[key]), 0n).toString()).to.equal(data.summary[key]);
+    }
+    expect((BigInt(data.summary.manualNetAmount) + BigInt(data.summary.vigoRealAmount)).toString()).to.equal(data.summary.totalReceivedAmount);
+  });
+}
+
+docs {
+  COACH only. Default example reports the last seven days. The report supports ALL,
+  VIGO and MANUAL sources, optional coachAthleteId, method, status, settlementKind,
+  and DAY/WEEK/MONTH granularity. from/to are required ISO-8601 instants; to is
+  exclusive. All sections share the same filters; pagination is independent.
+}

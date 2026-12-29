@@ -20,6 +20,8 @@ public class UserController {
  private long id(Authentication a){return Long.parseLong(a.getName());}
  @GetMapping("/users/me") public Envelope<?> me(Authentication a){return Envelope.ok(service.get(id(a)));}
  @PutMapping("/users/me") public Envelope<?> update(Authentication a,@Valid @RequestBody Requests.Profile r){return Envelope.ok(service.update(id(a),r));}
+ @PutMapping("/users/me/2fa/enable") public Envelope<Views.TwoFactor> enableTwoFactor(Authentication a){return Envelope.ok(service.setTwoFactor(id(a),true));}
+ @PutMapping("/users/me/2fa/disable") public Envelope<Views.TwoFactor> disableTwoFactor(Authentication a){return Envelope.ok(service.setTwoFactor(id(a),false));}
  @GetMapping("/users") public Envelope<?> users(@RequestParam(defaultValue="0") @Min(0) int page,@RequestParam(defaultValue="20") @Min(1) @Max(100) int size,@RequestParam(required=false) Role role,@RequestParam(required=false) AccountStatus status,@RequestParam(required=false) @Size(max=100) String q){return Envelope.ok(service.list(page,size,role,status,q));}
  @GetMapping("/users/{user_id}") public Envelope<?> user(@PathVariable @Positive long user_id){return Envelope.ok(service.get(user_id));}
  @PatchMapping("/users/{user_id}/status") public Envelope<?> status(Authentication a,@PathVariable @Positive long user_id,@Valid @RequestBody Requests.Status r){return Envelope.ok(service.status(id(a),user_id,r));}

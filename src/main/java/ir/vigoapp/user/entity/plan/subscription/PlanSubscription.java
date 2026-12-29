@@ -22,6 +22,8 @@ public class PlanSubscription {
  @Column(name="assignment_fingerprint",length=64,updatable=false) private String assignmentFingerprint;
  @Column(name="coach_note",length=2000) private String coachNote;
  @Column(name="assessment_required",updatable=false) private boolean assessmentRequired;
+ @Column(name="basic_info_required",nullable=false,updatable=false) private boolean basicInfoRequired;
+ @Embedded private AthleteBasicInfo basicInfo;
  @Column(name="order_id") private Long orderId;
  @Column(name="quote_title", length=100, updatable=false) private String quoteTitle;
  @Column(name="quote_amount") private Long quoteAmount;
@@ -30,6 +32,8 @@ public class PlanSubscription {
  @Enumerated(EnumType.STRING) @Column(nullable=false,length=20) private SubscriptionStatus status=SubscriptionStatus.PENDING_PAYMENT;
  @Column(name="starts_at") private Instant startsAt;
  @Column(name="ends_at") private Instant endsAt;
+ /** Original deadline, populated only when the coach ends the subscription early. */
+ @Column(name="scheduled_ends_at") private Instant scheduledEndsAt;
  @Column(name="created_at",nullable=false) private Instant createdAt=Instant.now();
  @Column(name="deleted_at") private Instant deletedAt;
  @Column(name="updated_at",nullable=false) private Instant updatedAt=createdAt;

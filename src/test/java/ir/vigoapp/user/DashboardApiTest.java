@@ -248,4 +248,48 @@ class DashboardApiTest {
         assertThat(dashboard.coachStats(1,at,at.plusSeconds(604799)).expiringSubscriptions()).isZero();
         assertThat(dashboard.athleteStats(2,at.plusSeconds(604800),at.plusSeconds(604801)).stats().activeSubscriptions()).isZero();
     }
+
+    @Test
+    @Transactional
+    void earlyEndedTermsLeaveBothDashboardsAndAllActionCounters() throws Exception {
+        db.update("""
+                update plan_subscriptions set scheduled_ends_at=ends_at, ends_at=now(), status='EXPIRED'
+                where id in (10,11,12)
+                """);
+        mvc.perform(get(COACH).with(user("1").roles("COACH")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.statistics.activeSubscriptions").value(1))
+                .andExpect(jsonPath("$.data.statistics.deliveredPrograms").value(0))
+                .andExpect(jsonPath("$.data.statistics.pendingPrograms").value(1))
+                .andExpect(jsonPath("$.data.actionRequired.lastFivePendingPrograms[0].subscriptionId").value(14));
+        mvc.perform(get(ATHLETE).with(user("2").roles("ATHLETE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.statistics.activeSubscriptions").value(1))
+                .andExpect(jsonPath("$.data.actionRequired.pendingAssessments").value(0))
+                .andExpect(jsonPath("$.data.actionRequired.pendingPrograms").value(1))
+                .andExpect(jsonPath("$.data.recentActivity.lastFivePrograms.length()").value(1))
+                .andExpect(jsonPath("$.data.recentActivity.lastFivePrograms[0].subscriptionId").value(13));
+        assertThat(db.queryForObject("select count(*) from plan_file_assignments where subscription_id=10", Long.class)).isEqualTo(3);
+    }
+
+    @Test
+    @Transactional
+    void pendingBasicInfoIsSeparateFromAssessmentAndActionablePrograms() throws Exception {
+        db.update("update plan_subscriptions set basic_info_required=true where id=12");
+        mvc.perform(get(COACH).with(user("1").roles("COACH")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.statistics.waitingForBasicInfo").value(1))
+                .andExpect(jsonPath("$.data.statistics.pendingPrograms").value(1))
+                .andExpect(jsonPath("$.data.actionRequired.lastFivePendingPrograms.length()").value(1));
+        mvc.perform(get(ATHLETE).with(user("2").roles("ATHLETE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.actionRequired.pendingBasicInfo").value(1))
+                .andExpect(jsonPath("$.data.actionRequired.pendingAssessments").value(1))
+                .andExpect(jsonPath("$.data.actionRequired.pendingPrograms").value(1));
+        db.update("update plan_subscriptions set basic_age_years=28,basic_height_cm=178.5,basic_weight_kg=75.2 where id=12");
+        mvc.perform(get(COACH).with(user("1").roles("COACH")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.statistics.waitingForBasicInfo").value(0))
+                .andExpect(jsonPath("$.data.statistics.pendingPrograms").value(2));
+    }
 }

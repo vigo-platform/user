@@ -1,0 +1,40 @@
+meta {
+  name: GET Athlete Basic Info History (Coach)
+  type: http
+  seq: 91
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/athletes/{{roster_athlete_id}}/basic-info/history
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Chronological measurement points", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const points = res.getBody().data.points;
+    expect(points).to.be.an("array");
+    points.forEach((point, index) => {
+      expect(point.ageYears).to.be.a("number");
+      expect(point.heightCm).to.be.a("number");
+      expect(point.weightKg).to.be.a("number");
+      if (index > 0) {
+        expect(Date.parse(point.startsAt)).to.be.at.least(Date.parse(points[index - 1].startsAt));
+      }
+    });
+  });
+}
+
+docs {
+  COACH only. Set USER_ROSTER_ATHLETE_ID (the coach roster entry ID, not the user account ID).
+  Returns all completed basic-info points for this coach's non-deleted subscriptions, oldest start first.
+  Both purchased and manually assigned subscriptions are included, including expired and cancelled history.
+  Incomplete and pending-payment subscriptions are excluded. Scheduled starts may be in the future.
+  An owned roster entry with no measurements returns points: []; a foreign or unknown entry returns 404.
+}

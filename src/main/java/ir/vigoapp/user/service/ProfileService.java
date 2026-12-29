@@ -39,6 +39,18 @@ public class ProfileService {
  private UserAccount activeLocked(long id){var u=locked(id);if(u.getStatus()!=AccountStatus.ACTIVE)throw ApiException.forbidden();return u;}
  private CoachProfile coach(long id){return coaches.findByUserId(id).orElseThrow(ApiException::notFound);}
  public Views.Profile get(long id){return Views.profile(user(id));}
+ public Views.TwoFactor setTwoFactor(long id,boolean enabled){
+  var u=activeLocked(id);
+  if(u.getRole()!=Role.ATHLETE&&u.getRole()!=Role.COACH)throw ApiException.forbidden();
+  if(u.isTwoFactorAuthentication()!=enabled){
+   // Auth's default second factor is email OTP. Prevent enabling it without a verified destination.
+   if(enabled&&(u.getEmail()==null||u.getEmail().isBlank()||!u.isEmailVerified()))
+    throw new ApiException(409,"VERIFIED_EMAIL_REQUIRED","A verified email is required to enable two-factor authentication","برای فعال‌سازی احراز هویت دومرحله‌ای ایمیل تأییدشده لازم است");
+   u.setTwoFactorAuthentication(enabled);
+   u.setUpdatedAt(Instant.now());
+  }
+  return new Views.TwoFactor(u.isTwoFactorAuthentication());
+ }
  public Views.Profile update(long id,Requests.Profile r){
   var u=activeLocked(id);
   if(r.grantCoachId()!=null){

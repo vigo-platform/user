@@ -233,6 +233,142 @@ class DynamicProgramTest {
     }
 
     @Test
+    @org.springframework.transaction.annotation.Transactional
+    void earlyEndPreservesDynamicRevisionButStopsAthleteAccessAndFurtherPublications() throws Exception {
+        var account = new ir.vigoapp.user.entity.UserAccount();
+        account.setId(1L);
+        account.setRole(ir.vigoapp.user.domain.Role.COACH);
+        var profile = new ir.vigoapp.user.entity.CoachProfile();
+        profile.setUser(account);
+        profile.setUserId(1L);
+        profile.setStatus(ir.vigoapp.user.domain.CoachStatus.APPROVED);
+        when(coaches.findByUserId(1L)).thenReturn(java.util.Optional.of(profile));
+        db.update("""
+                insert into plan_subscriptions(id,coach_id,plan_id,athlete_id,status,starts_at,ends_at,created_at)
+                values (190,1,3,2,'ACTIVE',dateadd(day,-1,now()),dateadd(day,1,now()),now())
+                """);
+        var coach = user("1").roles("COACH");
+        var athlete = user("2").roles("ATHLETE");
+        String term = COACH + "/190";
+        String program = term + "/program";
+        mvc.perform(put(program + "/draft").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(0, null, WORKOUT_ONLY))).andExpect(status().isOk());
+        mvc.perform(post(program + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(0, 1))).andExpect(status().isCreated());
+        mvc.perform(get(MINE + "/190/program").with(athlete)).andExpect(status().isOk());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch(term + "/end").with(coach))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.end_reason").value("COACH_ENDED"));
+        mvc.perform(get(program).with(coach)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.subscription_status").value("EXPIRED"))
+                .andExpect(jsonPath("$.data.end_reason").value("COACH_ENDED"))
+                .andExpect(jsonPath("$.data.can_end").value(false))
+                .andExpect(jsonPath("$.data.ended_at").isNotEmpty())
+                .andExpect(jsonPath("$.data.scheduled_ends_at").isNotEmpty());
+        for (String path : List.of(program + "/draft", program + "/revisions", program + "/revisions/1")) {
+            mvc.perform(get(path).with(coach)).andExpect(status().isOk());
+        }
+        mvc.perform(get(MINE + "/190/program").with(athlete)).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("SUBSCRIPTION_NOT_ACTIVE"));
+        mvc.perform(put(program + "/draft").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(body(1, null, WORKOUT_ONLY))).andExpect(status().isForbidden());
+        mvc.perform(post(program + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                        .content(publishBody(1, 1))).andExpect(status().isForbidden());
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject(
+                "select count(*) from subscription_program_revisions where subscription_id=190", Long.class)).isOne();
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void requiredAssessmentBlocksAllDynamicPublicationsUntilFinalSubmission() throws Exception {
+        // Cover website purchases and manual terms using the same assessment status view.
+        db.execute("""
+                insert into plan_subscriptions (id,coach_id,plan_id,athlete_id,order_id,status,starts_at,ends_at,created_at)
+                values (191,1,3,2,2191,'ACTIVE',dateadd(day,-1,now()),dateadd(day,1,now()),now());
+                insert into plan_purchases values (3191,1,2,3,191,2191);
+                insert into plan_purchase_assessment_scopes values (3191,1,'["WORKOUT","NUTRITION"]',null);
+                insert into plan_subscriptions (id,coach_id,plan_id,athlete_id,status,starts_at,ends_at,created_at,
+                    roster_athlete_id,assignment_key,assignment_fingerprint,assessment_required)
+                values (192,1,3,2,'ACTIVE',dateadd(day,-1,now()),dateadd(day,1,now()),now(),55,random_uuid(),'fingerprint',true);
+                insert into plan_purchase_assessment_scopes values (null,1,'["WORKOUT","NUTRITION"]',192);
+                """);
+        var coach = user("1").roles("COACH");
+        var athlete = user("2").roles("ATHLETE");
+        for (long id : List.of(191L, 192L)) {
+            String base = COACH + "/" + id + "/program";
+            String athleteUrl = MINE + "/" + id + "/program";
+            long before = db.queryForObject("select count(*) from outbox", Long.class);
+            // Drafts can be prepared privately even before any assessment answers exist.
+            mvc.perform(put(base + "/draft").with(coach).contentType(MediaType.APPLICATION_JSON)
+                            .content(body(0, null, DRAFT)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.draft_version").value(1));
+            // Neither the default publication nor a selected subset bypasses assessment.
+            for (String request : List.of(publishBody(0, 1), publishBody(0, 1, "[\"WORKOUT\"]"))) {
+                mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON).content(request))
+                        .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ASSESSMENT_REQUIRED"));
+            }
+            // Saved assessment answers without final consent still do not unlock delivery.
+            db.update("insert into subscription_assessments(subscription_id,revision) values (?,1)", id);
+            mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                            .content(publishBody(0, 1, "[\"NUTRITION\"]")))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ASSESSMENT_REQUIRED"));
+            mvc.perform(get(base + "/revisions").with(coach))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.current_revision").value(0))
+                    .andExpect(jsonPath("$.data.items", hasSize(0)));
+            mvc.perform(get(base + "/draft").with(coach))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.draft_version").value(1));
+            mvc.perform(get(athleteUrl).with(athlete)).andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("PROGRAM_NOT_ASSIGNED"));
+            assertThat(db.queryForObject("select count(*) from outbox", Long.class)).isEqualTo(before);
+
+            // The final-submission timestamp on this exact term is the authoritative gate.
+            db.update("update subscription_assessments set submitted_at=now(), revision=2 where subscription_id=?", id);
+            mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                            .content(publishBody(0, 1, "[\"WORKOUT\"]")))
+                    .andExpect(status().isCreated()).andExpect(jsonPath("$.data.program_revision").value(1))
+                    .andExpect(jsonPath("$.data.kinds", contains("WORKOUT")));
+            mvc.perform(get(athleteUrl).with(athlete)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.deliveries[*].service", contains("WORKOUT")));
+            assertThat(db.queryForObject("select count(*) from outbox", Long.class)).isEqualTo(before + 1);
+        }
+        verifyNoInteractions(storage);
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void invalidAssessmentScopeBlocksDynamicPublicationButWaivedAssessmentDoesNot() throws Exception {
+        db.execute("""
+                insert into plan_subscriptions (id,coach_id,plan_id,athlete_id,order_id,status,starts_at,ends_at,created_at)
+                values (193,1,3,2,2193,'ACTIVE',dateadd(day,-1,now()),dateadd(day,1,now()),now());
+                insert into plan_purchases values (3193,1,2,3,193,2193);
+                insert into plan_subscriptions (id,coach_id,plan_id,athlete_id,status,starts_at,ends_at,created_at,
+                    roster_athlete_id,assignment_key,assignment_fingerprint,assessment_required) values
+                    (194,1,3,2,'ACTIVE',dateadd(day,-1,now()),dateadd(day,1,now()),now(),55,random_uuid(),'fingerprint',true),
+                    (195,1,3,2,'ACTIVE',dateadd(day,-1,now()),dateadd(day,1,now()),now(),55,random_uuid(),'fingerprint',false);
+                insert into plan_purchase_assessment_scopes values (null,2,'["WORKOUT"]',194);
+                insert into subscription_assessments (subscription_id,submitted_at,revision) values (193,now(),1),(194,now(),1);
+                """);
+        var coach = user("1").roles("COACH");
+        long before = db.queryForObject("select count(*) from outbox", Long.class);
+        for (long id : List.of(193L, 194L, 195L)) {
+            String base = COACH + "/" + id + "/program";
+            mvc.perform(put(base + "/draft").with(coach).contentType(MediaType.APPLICATION_JSON)
+                            .content(body(0, null, WORKOUT_ONLY))).andExpect(status().isOk());
+            var publication = mvc.perform(post(base + "/publish").with(coach).contentType(MediaType.APPLICATION_JSON)
+                            .content(publishBody(0, 1)));
+            if (id == 195L) {
+                publication.andExpect(status().isCreated()).andExpect(jsonPath("$.data.program_revision").value(1));
+            } else {
+                publication.andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ASSESSMENT_SCOPE_UNAVAILABLE"));
+                mvc.perform(get(base + "/revisions").with(coach))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.data.current_revision").value(0));
+                assertThat(db.queryForObject("select count(*) from outbox", Long.class)).isEqualTo(before);
+            }
+        }
+        assertThat(db.queryForObject("select count(*) from outbox", Long.class)).isEqualTo(before + 1);
+        verifyNoInteractions(storage);
+    }
+
+    @Test
     void selectedKindsPublishIndependentlyAndKeepOtherDraftsAndDeliveries() throws Exception {
         var coach = user("1").roles("COACH");
         var athlete = user("2").roles("ATHLETE");

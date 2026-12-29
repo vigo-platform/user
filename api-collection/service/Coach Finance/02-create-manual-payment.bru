@@ -1,0 +1,62 @@
+meta {
+  name: 02 Record manual payment
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{base_url}}/api/v1/coaches/me/finance/payments/manual
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:pre-request {
+  const roster = process.env.USER_ROSTER_ATHLETE_ID;
+  const key = process.env.USER_FINANCE_CREATE_KEY;
+  const paid = process.env.USER_FINANCE_PAID_AT;
+  if (!roster || !key || !paid) throw new Error("Set USER_ROSTER_ATHLETE_ID, USER_FINANCE_CREATE_KEY and USER_FINANCE_PAID_AT for a test receipt.");
+  bru.setVar("finance_roster_id", roster);
+  bru.setVar("finance_create_key", key);
+  bru.setVar("finance_paid_at", paid);
+}
+
+body:json {
+  {
+    "coachAthleteId": {{finance_roster_id}},
+    "amount": 2500000,
+    "currency": "IRR",
+    "method": "CARD_TRANSFER",
+    "paidAt": "{{finance_paid_at}}",
+    "note": "Test manual receipt",
+    "idempotencyKey": "{{finance_create_key}}"
+  }
+}
+
+script:post-response {
+  if ([200, 201].includes(res.getStatus())) {
+    bru.setVar("finance_receipt_id", String(res.getBody().data.id));
+  }
+}
+
+tests {
+  test("Receipt created or replayed", function () {
+    expect(res.getStatus()).to.be.oneOf([200, 201]);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { success, data } = res.getBody();
+    expect(success).to.equal(true);
+    expect(data.source).to.equal("MANUAL");
+    expect(data.amount).to.equal("2500000");
+    expect(data.status).to.be.oneOf(["RECORDED", "REVERSED"]);
+    expect(data.id).to.be.a("number");
+  });
+}
+
+docs {
+  Use a disposable owned roster athlete and a fresh UUID per intended receipt;
+  keep the same UUID and paidAt for retries. Creates a real record in the selected
+  environment, not an Order or subscription. Use a test environment.
+}

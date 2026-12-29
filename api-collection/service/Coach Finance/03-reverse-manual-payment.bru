@@ -1,0 +1,48 @@
+meta {
+  name: 03 Reverse manual payment
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{base_url}}/api/v1/coaches/me/finance/payments/manual/{{finance_receipt_id}}/reverse
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:pre-request {
+  const id = process.env.USER_FINANCE_RECEIPT_ID || bru.getVar("finance_receipt_id");
+  const key = process.env.USER_FINANCE_REVERSE_KEY;
+  if (!id || !key) throw new Error("Select the test receipt ID and USER_FINANCE_REVERSE_KEY.");
+  bru.setVar("finance_receipt_id", id);
+  bru.setVar("finance_reverse_key", key);
+}
+
+body:json {
+  {
+    "reason": "Reversing test receipt",
+    "idempotencyKey": "{{finance_reverse_key}}"
+  }
+}
+
+tests {
+  test("Reversal preserves original receipt", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getHeader("cache-control")).to.include("no-store");
+    const { data } = res.getBody();
+    expect(data.source).to.equal("MANUAL");
+    expect(data.status).to.equal("REVERSED");
+    expect(data.reversalReason).to.equal("Reversing test receipt");
+    expect(data.reversedAt).to.be.a("string");
+  });
+}
+
+docs {
+  Only reverse a deliberate test receipt. Identical replay returns the original
+  reversal. Absent or foreign receipt: 404. Other reversal attempt: 409.
+  No deletion, refund or subscription change.
+}

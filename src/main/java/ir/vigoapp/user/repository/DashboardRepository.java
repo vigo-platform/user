@@ -29,10 +29,12 @@ public class DashboardRepository {
             SELECT count(*) AS active_count,
                    count(*) FILTER (WHERE ends_at <= :soon) AS expiring,
                    count(*) FILTER (WHERE NOT delivered AND assessment_status = 'REQUIRED') AS assessments,
-                   count(*) FILTER (WHERE NOT delivered AND assessment_status IN ('NOT_REQUIRED','SUBMITTED')) AS pending,
+                   count(*) FILTER (WHERE NOT delivered AND assessment_status IN ('NOT_REQUIRED','SUBMITTED') AND NOT basic_pending) AS pending,
+                   count(*) FILTER (WHERE NOT delivered AND basic_pending) AS basic_info_pending,
                    count(*) FILTER (WHERE delivered) AS delivered
             FROM (
-                SELECT s.ends_at, p.delivered, p.assessment_status
+                SELECT s.ends_at, p.delivered, p.assessment_status,
+                       (s.basic_info_required AND s.basic_age_years IS NULL) AS basic_pending
                 FROM plan_subscriptions s JOIN subscription_program_status p ON p.subscription_id = s.id
                 WHERE
             """ + LIVE + " AND %s OFFSET 0 ROWS) live_terms";
@@ -50,7 +52,7 @@ public class DashboardRepository {
                 """).param("coach", coach).param("at", Timestamp.from(at)).param("soon", Timestamp.from(soon))
                 .query((rs, i) -> new CoachStats(rs.getLong("athletes"), rs.getLong("connected"),
                         rs.getLong("active_count"), rs.getLong("pending"), rs.getLong("delivered"),
-                        rs.getLong("expiring"))).optional().orElseThrow(ApiException::forbidden);
+                        rs.getLong("expiring"), rs.getLong("basic_info_pending"))).optional().orElseThrow(ApiException::forbidden);
     }
 
     public List<RecentAthlete> recentAthletes(long coach) {
@@ -72,7 +74,7 @@ public class DashboardRepository {
                 .param("at", Timestamp.from(at)).param("soon", Timestamp.from(soon))
                 .query((rs, i) -> new AthleteCounts(
                         new AthleteStats(rs.getLong("active_count"), rs.getLong("expiring")),
-                        new AthleteActions(rs.getLong("assessments"), rs.getLong("pending")))).single();
+                        new AthleteActions(rs.getLong("assessments"), rs.getLong("pending"), rs.getLong("basic_info_pending")))).single();
     }
 
     public List<PublishedProgram> recentPrograms(long athlete, Instant at) {

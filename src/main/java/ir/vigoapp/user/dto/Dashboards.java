@@ -11,7 +11,7 @@ public final class Dashboards {
 
     public record Coach(CoachStats statistics, CoachActions actionRequired, CoachActivity recentActivity) {}
     public record CoachStats(long totalAthletes, long connectedAthletes, long activeSubscriptions,
-                             long pendingPrograms, long deliveredPrograms, long expiringSubscriptions) {}
+                             long pendingPrograms, long deliveredPrograms, long expiringSubscriptions, long waitingForBasicInfo) {}
     public record CoachActions(List<PendingProgram> lastFivePendingPrograms) {}
     public record CoachActivity(List<RecentAthlete> lastFiveAthletes) {}
     public record RecentAthlete(long athleteId, Long userId, String displayName, AthleteSource source,
@@ -24,7 +24,7 @@ public final class Dashboards {
 
     public record Athlete(AthleteStats statistics, AthleteActions actionRequired, AthleteActivity recentActivity) {}
     public record AthleteStats(long activeSubscriptions, long expiringSubscriptions) {}
-    public record AthleteActions(long pendingAssessments, long pendingPrograms) {}
+    public record AthleteActions(long pendingAssessments, long pendingPrograms, long pendingBasicInfo) {}
     public record AthleteActivity(List<PublishedProgram> lastFivePrograms) {}
     public record PublishedProgram(long subscriptionId, long coachId, String coachDisplayName, long planId,
                                    String planTitle, String source, int programRevision, Instant programAssignedAt,

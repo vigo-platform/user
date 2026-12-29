@@ -72,5 +72,9 @@ docs {
   PROGRAM_DRAFT_CHANGED with data.draft_version (reload 62); 409 PROGRAM_EMPTY (nothing
   publishable, or selected kind is empty with data.kind: rest days alone or meals without items do not count); 409
   PROGRAM_KIND_NOT_IN_PLAN; 403 SUBSCRIPTION_NOT_ACTIVE; 400 VALIDATION_FAILED.
+  409 ASSESSMENT_REQUIRED if a required assessment has not been submitted;
+  409 ASSESSMENT_SCOPE_UNAVAILABLE if the required scope is missing or unsupported.
+  Manual terms with assessment waived may publish; private program drafts may be saved
+  before assessment. A blocked publish does not advance the revision or send a notification.
   Publishing calls no Storage endpoint.
 }

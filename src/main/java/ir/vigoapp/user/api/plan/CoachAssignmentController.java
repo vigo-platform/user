@@ -65,6 +65,12 @@ public class CoachAssignmentController {
         return Envelope.ok(assignments.cancel(id(actor), subscriptionId));
     }
 
+    @PatchMapping("/subscriptions/{subscriptionId}/end")
+    public ResponseEntity<Envelope<Summary>> end(Authentication actor, @Positive @PathVariable long subscriptionId) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(Envelope.ok(assignments.end(id(actor), subscriptionId)));
+    }
+
     @DeleteMapping("/subscriptions/{subscriptionId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(Authentication actor, @Positive @PathVariable long subscriptionId) {

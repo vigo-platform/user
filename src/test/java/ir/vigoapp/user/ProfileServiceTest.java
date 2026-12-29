@@ -23,6 +23,27 @@ class ProfileServiceTest {
  UserAccount u;CoachProfile c;long admin=2L;
  @BeforeEach void init(){u=new UserAccount();u.setId(1L);u.setDisplayName("Test Athlete");c=new CoachProfile();c.setUser(u);c.setUserId(u.getId());c.setDisplayName("Test Coach");c.setSpecialties("[\"fitness\"]");c.setBio("A synthetic biography long enough.");
   when(users.lock(u.getId())).thenReturn(Optional.of(u));when(coaches.findByUserId(u.getId())).thenReturn(Optional.of(c));}
+ @Test void twoFactorToggleRequiresAnActiveAthleteOrCoachAndVerifiedEmail(){
+  assertThatThrownBy(()->service.setTwoFactor(u.getId(),true))
+   .isInstanceOfSatisfying(ApiException.class,e->assertThat(e.code).isEqualTo("VERIFIED_EMAIL_REQUIRED"));
+  u.setEmail("test@example.test");u.setEmailVerified(true);
+  for(var role:List.of(Role.ATHLETE,Role.COACH)){
+   u.setRole(role);
+   assertThat(service.setTwoFactor(u.getId(),true).twoFactorEnabled()).isTrue();
+   assertThat(u.isTwoFactorAuthentication()).isTrue();
+   var updatedAt=u.getUpdatedAt();
+   assertThat(service.setTwoFactor(u.getId(),true).twoFactorEnabled()).isTrue();
+   assertThat(u.getUpdatedAt()).isEqualTo(updatedAt);
+   assertThat(service.setTwoFactor(u.getId(),false).twoFactorEnabled()).isFalse();
+   assertThat(u.isTwoFactorAuthentication()).isFalse();
+  }
+  u.setRole(Role.ADMIN);
+  assertThatThrownBy(()->service.setTwoFactor(u.getId(),true))
+   .isInstanceOfSatisfying(ApiException.class,e->assertThat(e.status).isEqualTo(403));
+  u.setRole(Role.ATHLETE);u.setStatus(AccountStatus.SUSPENDED);
+  assertThatThrownBy(()->service.setTwoFactor(u.getId(),false))
+   .isInstanceOfSatisfying(ApiException.class,e->assertThat(e.status).isEqualTo(403));
+ }
  @Test void approvalHasTwoOrderedEventsAndCannotRepeat(){
   var result=service.decide(admin,u.getId(),true,null);assertThat(u.getRole()).isEqualTo(Role.COACH);assertThat(c.getStatus()).isEqualTo(CoachStatus.APPROVED);assertThat(result.get("status")).isEqualTo(CoachStatus.APPROVED);
   var order=inOrder(events);order.verify(events).emit(eq(u),eq("CoachApproved"),anyMap());order.verify(events).emit(eq(u),eq("UserRoleChanged"),anyMap());

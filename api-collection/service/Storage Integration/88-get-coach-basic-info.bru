@@ -1,0 +1,26 @@
+meta {
+  name: GET Coach Subscription Basic Info
+  type: http
+  seq: 88
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/basic-info
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("Basic info response", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().data.status).to.be.oneOf(["REQUIRED", "COMPLETED", "NOT_REQUIRED"]);
+  });
+}
+
+docs {
+  Returns status, responder and basicInfo (null until completed). Only the owning coach or linked athlete can read.
+}

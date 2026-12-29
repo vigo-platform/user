@@ -2,6 +2,7 @@ package ir.vigoapp.user.dto.plan;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus;
+import ir.vigoapp.user.domain.plan.subscription.SubscriptionLifecycle.EndReason;
 import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
@@ -116,7 +117,13 @@ public final class DynamicProgram {
             @JsonProperty("allowed_kinds") List<String> allowedKinds,
             AssessmentInfo assessment,
             DeliveryInfo delivery,
-            DraftInfo draft) { }
+            DraftInfo draft,
+            @JsonProperty("basic_info_status") String basicInfoStatus,
+            @JsonProperty("basic_info_responder") String basicInfoResponder,
+            @JsonProperty("scheduled_ends_at") Instant scheduledEndsAt,
+            @JsonProperty("ended_at") Instant endedAt,
+            @JsonProperty("end_reason") EndReason endReason,
+            @JsonProperty("can_end") boolean canEnd) { }
 
     public record AssessmentInfo(boolean available, Integer revision, @JsonProperty("submitted_at") Instant submittedAt) { }
 

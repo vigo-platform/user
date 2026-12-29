@@ -24,6 +24,7 @@ final class ProgramProgress {
         if (row.getEndsAt() == null || !row.getEndsAt().isAfter(now)) return "EXPIRED";
         if (row.getStartsAt() == null || row.getStartsAt().isAfter(now)) return "SCHEDULED";
         if (row.getDelivered()) return "DELIVERED";
+        if ("REQUIRED".equals(row.getBasicInfoStatus())) return "WAITING_FOR_BASIC_INFO";
         return switch (row.getAssessmentStatus()) {
             case "SCOPE_UNAVAILABLE" -> "ASSESSMENT_SCOPE_UNAVAILABLE";
             case "REQUIRED" -> "WAITING_FOR_ASSESSMENT";

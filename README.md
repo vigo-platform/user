@@ -101,7 +101,7 @@ All return the standard envelope with `Cache-Control: no-store`.
 | Path | Role | Data |
 | --- | --- | --- |
 | `/api/v1/coaches/me/dashboard` | Approved COACH | `statistics`, `actionRequired.lastFivePendingPrograms`, `recentActivity.lastFiveAthletes` |
-| `/api/v1/users/me/dashboard` | ATHLETE | `statistics`, `actionRequired.pendingAssessments`, `actionRequired.pendingPrograms`, `recentActivity.lastFivePrograms` across coaches |
+| `/api/v1/users/me/dashboard` | ATHLETE | `statistics`, `actionRequired.pendingAssessments`, `actionRequired.pendingBasicInfo`, `actionRequired.pendingPrograms`, `recentActivity.lastFivePrograms` across coaches |
 | `/api/v1/admin/dashboard` | ADMIN | `statistics`, `actionRequired.pendingCoachApplications` and `actionRequired.pendingCoachProfiles` |
 
 A live term is ACTIVE with `startsAt <= now < endsAt`. Expiring means live and
@@ -116,6 +116,16 @@ Flyway V30 adds indexes for live terms under a coach or athlete. The read-only
 transaction shares a repeatable snapshot across the counts and cards. The test
 suite checks the dashboard SELECT budgets of 3, 2 and 1 respectively excluding
 authentication. Dashboards never request Storage links. Issue links on demand.
+
+### Coach finance
+
+See [unified finance API](docs/coach-accounting-integration.md) for the full request/response contract and rollout limitations. The three COACH-only endpoints are:
+
+- `GET /api/v1/coaches/me/finance/payments` — report all, Vigo or manual receipts with consistent filters, totals, time series and independent payment/athlete pagination.
+- `POST /api/v1/coaches/me/finance/payments/manual` — record an external payment in IRR; 201 (200 on an identical replay).
+- `POST /api/v1/coaches/me/finance/payments/manual/{receiptId}/reverse` — audit-preserving reversal, without a refund or subscription change.
+
+Migration V40 preserves legacy checkout history as UNKNOWN and separates new TEST settlement evidence from activation. Only confirmed REAL Vigo receipts and net manual receipts contribute to the received total. Bruno requests are in `api-collection/service/Coach Finance`. No new Gateway route or User environment variable is needed.
 
 ### Coach-assigned plans
 
@@ -134,12 +144,14 @@ Use the coach-facing roster ID for enrollment, even when the account does not ex
 | `GET /athletes/{athleteId}/programs/latest` | Read the latest published term and its current service/file IDs for this coach’s roster. Returns null when no publication exists. |
 | `PATCH /subscriptions/{subscriptionId}` | Edit manual amount or description. An empty string clears the note. |
 | `PATCH /subscriptions/{subscriptionId}/cancel` | Cancel a manual term, preserving history. Repeat is safe. |
+| `PATCH /subscriptions/{subscriptionId}/end` | End an owned active purchased or assigned term like expiry, with the original deadline and ending reason preserved. [API contract](docs/subscription-early-end-api.md). |
 
 ```json
 {
   "planId": 42,
   "assessmentRequired": false,
-  "idempotencyKey": "f606bf27-4807-4064-8fde-645e3b17d252"
+  "idempotencyKey": "f606bf27-4807-4064-8fde-645e3b17d252",
+  "basicInfo": {"ageYears": 28, "heightCm": 178.5, "weightKg": 75.2}
 }
 ```
 
@@ -176,7 +188,7 @@ compareAtPrice and firstDeliveryDays can still change.
 
 Read `workflow_status` on the coach dashboard and `workflowStatus` on the athlete
 dashboard. After an optional `SCHEDULED` period, a manual term with
-`assessmentRequired: true` waits in `WAITING_FOR_ASSESSMENT` until final submission.
+`assessmentRequired: true` waits in `WAITING_FOR_BASIC_INFO` until basic info is completed, then `WAITING_FOR_ASSESSMENT` until final submission. Both are separate prerequisites. Omit basicInfo from this assignment request; for `false`, the coach must provide it at creation. See [subscription basic info API](docs/subscription-basic-info-api.md).
 This option requires the assessment flag, else 409 `ASSESSMENT_DISABLED`.
 Without a form it starts at `WAITING_FOR_PROGRAM`. A coach can stop here or add
 private drafts when `can_send_program` is true. Show one upload input per
@@ -211,7 +223,9 @@ the existing assessment flow captures the plan selection. New checkout fails wit
 if there are no services to capture. Existing bound Order ID replays are preserved; unbound references must still have a supported scope. After settlement,
 the athlete must submit the assessment for this exact subscription. User checks
 the existing submitted timestamp before accepting program bytes and again before
-publishing. A missing submission or saved draft gives `409 ASSESSMENT_REQUIRED`.
+publishing, including dynamic program publication of any selected services. A missing
+submission or saved assessment draft gives `409 ASSESSMENT_REQUIRED`. Private dynamic
+program drafts may still be prepared before the athlete submits the assessment.
 A purchase without a matching supported scope gives `409 ASSESSMENT_SCOPE_UNAVAILABLE`,
 including purchases predating scope capture. Enabling the flag later does not
 backfill missing snapshots. Previously published programs remain accessible
@@ -395,10 +409,22 @@ changes the persisted value; email/phone verification does not enable 2FA.
 
 Every account-bearing gRPC response maps this stored value to the published
 `UserAuthInfo.two_factor_enabled` field of `users-grpc-contract:3.1.0`, including
-login by email/phone/ID, GetUserById and CreateUser. There is no new REST enrollment
-endpoint, factor secret storage, OTP generation or Auth change in this fix. Only
-mark an account enrolled after the Auth-owned factor setup has completed; do not
-use ordinary profile updates to change this security setting.
+login by email/phone/ID, GetUserById and CreateUser.
+
+Active ATHLETE and COACH accounts can manage their own enrollment:
+- `PUT /api/v1/users/me/2fa/enable`
+- `PUT /api/v1/users/me/2fa/disable`
+
+Both require an access token, have no request body, and return HTTP 200 with
+`data: {"twoFactorEnabled": true}` (enable) or `false` (disable) in the standard
+envelope. Repeated requests are idempotent. Enabling requires a verified email
+(409 `VERIFIED_EMAIL_REQUIRED`), matching Auth's default email OTP channel.
+`GET /api/v1/users/me` exposes the current `data.twoFactorEnabled` value.
+Ordinary profile updates cannot change the setting. Auth remains responsible for
+password/OTP verification; disabling the personal flag does not override Auth's
+global OTP policy. These endpoints use existing access-token authorization and
+do not perform fresh password or OTP confirmation or revoke existing sessions;
+step-up authorization requires coordination with Auth.
 
 The `CoachLookupRegressionTest` and `TwoFactorPersistenceTest` suites run temporary
 real PostgreSQL using the test-only embedded-postgres dependency, so JPA identifier
@@ -754,7 +780,7 @@ Authenticated requests still identify the caller through the JWT subject.
 
 | Request | Behavior |
 |---|---|
-| `POST /api/v1/users/me/plans/{plan_id}/purchase` | Creates or reuses an Order and returns its `orderId`. Send an `idempotencyKey` UUID and reuse it on retries. |
+| `POST /api/v1/users/me/plans/{plan_id}/purchase` | Creates or reuses an Order and returns its `orderId`. Send an `idempotencyKey` UUID and mandatory `basicInfo` for new purchases; reuse both on retries. |
 | `GET /api/v1/users/me/subscriptions` | Lists the athlete's active subscriptions by default. Pass `active=false` for expired and cancelled subscriptions, including archived plans. |
 | `vigo.user.v1.UserService/ActivatePlanSubscription` | Order calls this internal gRPC method after committing settlement. User activates access from the settlement timestamp for the duration in the saved quote. |
 

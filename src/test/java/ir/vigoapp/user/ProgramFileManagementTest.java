@@ -64,6 +64,7 @@ public class ProgramFileManagementTest {
     @MockitoBean ProgramFileStorageEvidence evidence;
     @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager entityManager;
     @Autowired MockMvc mvc;
+    @Autowired ir.vigoapp.user.service.plan.dynamic.DynamicProgramService dynamicPrograms;
     @Autowired ir.vigoapp.user.repository.PlanSubscriptionRepository subscriptions;
     @Autowired JdbcTemplate db;
 
@@ -344,7 +345,7 @@ public class ProgramFileManagementTest {
         setupPlan(23,203);
         var key = UUID.randomUUID();
         String payload = """
-                {"planId":23,"assessmentRequired":false,"idempotencyKey":"%s",
+                {"planId":23,"assessmentRequired":false,"basicInfo":{"ageYears":28,"heightCm":178.5,"weightKg":75.2},"idempotencyKey":"%s",
                  "startsAt":"%s","amount":230000,"description":"initial"}
                 """.formatted(key, Instant.now().plusSeconds(86400));
         long id = createTerm(203, payload, "SCHEDULED");
@@ -401,7 +402,7 @@ public class ProgramFileManagementTest {
         var coach = user("1").roles("COACH");
         mvc.perform(post("/api/v1/coaches/me/athletes/55/subscriptions").with(coach)
                         .contentType("application/json").content("""
-                        {"planId":24,"assessmentRequired":false,"idempotencyKey":"%s","description":"internal"}
+                        {"planId":24,"assessmentRequired":false,"basicInfo":{"ageYears":28,"heightCm":178.5,"weightKg":75.2},"idempotencyKey":"%s","description":"internal"}
                         """.formatted(UUID.randomUUID())))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.data.account_linked").value(true))
                 .andExpect(jsonPath("$.data.workflow_status").value("WAITING_FOR_PROGRAM"));
@@ -463,7 +464,7 @@ public class ProgramFileManagementTest {
                         workout.toString(), nutrition.toString())));
 
         // A coach can also retrieve their own program for an accountless roster row.
-        long id = createTerm(207, "{\"planId\":26,\"assessmentRequired\":false,\"idempotencyKey\":\""
+        long id = createTerm(207, "{\"planId\":26,\"assessmentRequired\":false,\"basicInfo\":{\"ageYears\":28,\"heightCm\":178.5,\"weightKg\":75.2},\"idempotencyKey\":\""
                 + UUID.randomUUID() + "\"}", "WAITING_FOR_PROGRAM");
         db.update("insert into plan_file_assignments(file_id,subscription_id,revision,assigned_at,service_code) values (random_uuid(),?,1,now(),'WORKOUT')",id);
         mvc.perform(get(route + "207" + tail).with(coach))
@@ -500,7 +501,7 @@ public class ProgramFileManagementTest {
         String path = ROOT + "/170";
         String roster = "/api/v1/coaches/me/athletes/209";
         String payload = """
-                {"planId":27,"assessmentRequired":false,"idempotencyKey":"%s","startsAt":"%s"}
+                {"planId":27,"assessmentRequired":false,"basicInfo":{"ageYears":28,"heightCm":178.5,"weightKg":75.2},"idempotencyKey":"%s","startsAt":"%s"}
                 """.formatted(UUID.randomUUID(), Instant.now().plusSeconds(86400 * 10));
         org.assertj.core.api.Assertions.assertThat(subscriptions.hasActiveSubscription(27L,4L,
                 ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus.ACTIVE, Instant.now())).isTrue();
@@ -546,11 +547,141 @@ public class ProgramFileManagementTest {
 
     @Test
     @org.springframework.transaction.annotation.Transactional
+    void coachEndsPurchasedTermWithoutDeletingHistoryAndCanAssignAgain() throws Exception {
+        setupPlan(27,209);
+        var otherUser = new UserAccount();
+        otherUser.setId(3L);
+        otherUser.setRole(Role.COACH);
+        var otherCoach = new ir.vigoapp.user.entity.CoachProfile();
+        otherCoach.setUser(otherUser);
+        otherCoach.setStatus(ir.vigoapp.user.domain.CoachStatus.APPROVED);
+        when(coaches.findByUserId(3L)).thenReturn(Optional.of(otherCoach));
+        db.update("insert into users values (4,'New athlete')");
+        db.update("update coach_athletes set user_id=4 where id=209");
+        db.update("""
+                insert into plan_subscriptions(id,coach_id,plan_id,athlete_id,order_id,status,starts_at,ends_at,created_at)
+                values (170,1,27,4,1700,'ACTIVE',dateadd(day,-1,now()),dateadd(day,3,now()),now())
+                """);
+        db.update("insert into plan_purchases values (1170,1,4,27,170,1700)");
+        db.update("insert into plan_purchase_assessment_scopes(purchase_id,form_version,services) values (1170,1,'[\"WORKOUT\"]')");
+        db.update("insert into subscription_assessments(subscription_id,submitted_at) values (170,now())");
+        db.update("insert into plan_file_assignments(file_id,subscription_id,revision,assigned_at,service_code) values (?,170,1,now(),'WORKOUT')", UUID.randomUUID());
+
+        var coach = user("1").roles("COACH");
+        var athlete = user("4").roles("ATHLETE");
+        String path = ROOT + "/170";
+        String roster = "/api/v1/coaches/me/athletes/209";
+        mvc.perform(get(path).with(coach)).andExpect(jsonPath("$.data.can_end").value(true))
+                .andExpect(jsonPath("$.data.end_reason").doesNotExist());
+        var original = db.queryForObject("select ends_at from plan_subscriptions where id=170", java.time.OffsetDateTime.class);
+        mvc.perform(patch(path + "/end").with(user("3").roles("COACH"))).andExpect(status().isNotFound());
+        mvc.perform(patch(path + "/end").with(athlete)).andExpect(status().isForbidden());
+        mvc.perform(patch(path + "/end")).andExpect(status().isUnauthorized());
+
+        var response = mvc.perform(patch(path + "/end").with(coach))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.subscription_status").value("EXPIRED"))
+                .andExpect(jsonPath("$.data.workflow_status").value("EXPIRED"))
+                .andExpect(jsonPath("$.data.end_reason").value("COACH_ENDED"))
+                .andExpect(jsonPath("$.data.can_end").value(false))
+                .andExpect(jsonPath("$.data.can_send_program").value(false))
+                .andExpect(jsonPath("$.data.can_publish").value(false))
+                .andExpect(jsonPath("$.data.program_revision").value(1))
+                .andReturn();
+        var data = tools.jackson.databind.json.JsonMapper.builder().build()
+                .readTree(response.getResponse().getContentAsString()).get("data");
+        String endedAt = data.get("ended_at").asString();
+        org.assertj.core.api.Assertions.assertThat(Instant.parse(endedAt)).isBefore(original.toInstant());
+        org.assertj.core.api.Assertions.assertThat(Instant.parse(data.get("scheduled_ends_at").asString())).isEqualTo(original.toInstant());
+        org.assertj.core.api.Assertions.assertThat(data.get("ends_at").asString()).isEqualTo(endedAt);
+        mvc.perform(patch(path + "/end").with(coach)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.ended_at").value(endedAt))
+                .andExpect(jsonPath("$.data.end_reason").value("COACH_ENDED"));
+        mvc.perform(get(path).with(coach)).andExpect(jsonPath("$.data.end_reason").value("COACH_ENDED"));
+        mvc.perform(get(roster + "/subscriptions").with(coach)).andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].end_reason").value("COACH_ENDED"));
+        mvc.perform(get(roster + "/programs/latest").with(coach))
+                .andExpect(jsonPath("$.data.program.end_reason").value("COACH_ENDED"));
+        mvc.perform(get(MINE).with(athlete)).andExpect(jsonPath("$.data.totalElements").value(0));
+        mvc.perform(get(MINE).param("active","false").with(athlete))
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].status").value("EXPIRED"))
+                .andExpect(jsonPath("$.data.content[0].endReason").value("COACH_ENDED"))
+                .andExpect(jsonPath("$.data.content[0].endedAt").value(endedAt))
+                .andExpect(jsonPath("$.data.content[0].scheduledEndsAt").value(data.get("scheduled_ends_at").asString()));
+        mvc.perform(get(path + "/program-files").with(coach)).andExpect(status().isOk());
+        mvc.perform(get(MINE + "/170/program/download-url").with(athlete))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("SUBSCRIPTION_NOT_ACTIVE"));
+        mvc.perform(post(path + "/program-files").with(coach))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("SUBSCRIPTION_NOT_ACTIVE"));
+        mvc.perform(put(path + "/program").with(coach).contentType("application/json")
+                        .content("{\"expected_revision\":1,\"file_id\":\""+CURRENT+"\"}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("SUBSCRIPTION_NOT_ACTIVE"));
+        mvc.perform(put(MINE + "/170/basic-info").with(athlete).contentType("application/json")
+                        .content("{\"ageYears\":28,\"heightCm\":178.5,\"weightKg\":75.2}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SUBSCRIPTION_CLOSED"));
+        org.assertj.core.api.Assertions.assertThat(subscriptions.hasActiveSubscription(27L,4L,
+                ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus.ACTIVE, Instant.now())).isFalse();
+        org.assertj.core.api.Assertions.assertThat(subscriptions.findLivePlanEnd(27L,4L,Instant.now())).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject(
+                "select count(*) from plan_subscriptions where id=170 and deleted_at is null and status='EXPIRED'", Long.class)).isOne();
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject(
+                "select count(*) from plan_purchases where subscription_id=170", Long.class)).isOne();
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject(
+                "select count(*) from subscription_assessments where subscription_id=170", Long.class)).isOne();
+        String payload = """
+                {"planId":27,"assessmentRequired":false,"basicInfo":{"ageYears":28,"heightCm":178.5,"weightKg":75.2},"idempotencyKey":"%s"}
+                """.formatted(UUID.randomUUID());
+        mvc.perform(post(roster + "/subscriptions").with(coach).contentType("application/json").content(payload))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.can_end").value(true));
+        verifyNoInteractions(storage);
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void endRespectsNaturalExpiryAndRejectsOtherNonLiveStates() throws Exception {
+        setupPlan(28,210);
+        var coach = user("1").roles("COACH");
+        db.update("""
+                insert into plan_subscriptions(id,coach_id,plan_id,athlete_id,status,starts_at,ends_at,created_at) values
+                (181,1,28,2,'ACTIVE',dateadd(day,-2,now()),dateadd(day,-1,now()),now()),
+                (182,1,28,2,'ACTIVE',dateadd(day,1,now()),dateadd(day,2,now()),now()),
+                (183,1,28,2,'CANCELLED',dateadd(day,-1,now()),dateadd(day,1,now()),now()),
+                (184,1,28,2,'PENDING_PAYMENT',null,null,now())
+                """);
+        for (long id : new long[]{182,183,184}) {
+            mvc.perform(get(ROOT + "/" + id).with(coach)).andExpect(jsonPath("$.data.can_end").value(false));
+            mvc.perform(patch(ROOT + "/" + id + "/end").with(coach))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SUBSCRIPTION_NOT_ACTIVE"));
+        }
+        var original = db.queryForObject("select ends_at from plan_subscriptions where id=181", java.time.OffsetDateTime.class);
+        mvc.perform(patch(ROOT + "/181/end").with(coach))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.end_reason").value("NATURAL_EXPIRY"))
+                .andExpect(jsonPath("$.data.subscription_status").value("EXPIRED"))
+                .andExpect(jsonPath("$.data.can_end").value(false));
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject("select ends_at from plan_subscriptions where id=181",java.time.OffsetDateTime.class)).isEqualTo(original);
+        org.assertj.core.api.Assertions.assertThat(db.queryForObject("select scheduled_ends_at from plan_subscriptions where id=181",java.time.OffsetDateTime.class)).isNull();
+
+        String request = """
+                {"planId":28,"assessmentRequired":false,"basicInfo":{"ageYears":28,"heightCm":178.5,"weightKg":75.2},"idempotencyKey":"%s"}
+                """.formatted(UUID.randomUUID());
+        // Remove the unrelated scheduled fixture before creating a manual term.
+        db.update("update plan_subscriptions set status='CANCELLED' where id=182");
+        long id = createTerm(210,request,"WAITING_FOR_PROGRAM");
+        mvc.perform(patch(ROOT + "/" + id + "/end").with(coach))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.end_reason").value("COACH_ENDED"))
+                .andExpect(jsonPath("$.data.account_linked").value(false));
+        mvc.perform(delete(ROOT + "/" + id).with(coach)).andExpect(status().isNoContent());
+        mvc.perform(patch(ROOT + "/" + id + "/end").with(coach)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
     void softDeletedManualAssignmentRequiresNewKeyAndPendingPaymentCannotBeRemoved() throws Exception {
         setupPlan(28,210);
         String key = UUID.randomUUID().toString();
         String payload = """
-                {"planId":28,"assessmentRequired":false,"idempotencyKey":"%s"}
+                {"planId":28,"assessmentRequired":false,"basicInfo":{"ageYears":28,"heightCm":178.5,"weightKg":75.2},"idempotencyKey":"%s"}
                 """.formatted(key);
         long id = createTerm(210,payload,"WAITING_FOR_PROGRAM");
         var coach = user("1").roles("COACH");
@@ -595,7 +726,7 @@ public class ProgramFileManagementTest {
     void manualTermSupportsIncrementalDeliveryAndReplacementWithoutSharedFile() throws Exception {
         setupPlan(20, 200);
         String request = """
-                {"planId":20,"assessmentRequired":false,"idempotencyKey":"%s"}
+                {"planId":20,"assessmentRequired":false,"basicInfo":{"ageYears":28,"heightCm":178.5,"weightKg":75.2},"idempotencyKey":"%s"}
                 """.formatted(UUID.randomUUID());
         long id = createTerm(200,request,"WAITING_FOR_PROGRAM");
         org.junit.jupiter.api.Assertions.assertEquals(id,createTerm(200,request,"WAITING_FOR_PROGRAM"));
@@ -729,7 +860,7 @@ public class ProgramFileManagementTest {
                     .with(user("1").roles("COACH")).contentType("application/json").content(request))
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.data.account_linked").value(true))
-                    .andExpect(jsonPath("$.data.workflow_status").value("WAITING_FOR_ASSESSMENT"));
+                    .andExpect(jsonPath("$.data.workflow_status").value("WAITING_FOR_BASIC_INFO"));
         }
         org.assertj.core.api.Assertions.assertThat(db.queryForObject("select count(*) from outbox", Long.class)).isEqualTo(before + 1);
         var command = tools.jackson.databind.json.JsonMapper.builder().build().readTree(
@@ -749,23 +880,129 @@ public class ProgramFileManagementTest {
                 {"planId":21,"assessmentRequired":true,"idempotencyKey":"%s","amount":0}
                 """.formatted(UUID.randomUUID());
         long before = db.queryForObject("select count(*) from outbox", Long.class);
-        long id = createTerm(201,request,"WAITING_FOR_ASSESSMENT");
+        long id = createTerm(201,request,"WAITING_FOR_BASIC_INFO");
         // An offline roster entry has no JWT subject yet.
         org.assertj.core.api.Assertions.assertThat(db.queryForObject("select count(*) from outbox", Long.class)).isEqualTo(before);
         String path = ROOT+"/"+id;
         var coach = user("1").roles("COACH");
         mvc.perform(post(path+"/program-files").with(coach))
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ASSESSMENT_REQUIRED"));
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("BASIC_INFO_REQUIRED"));
         mvc.perform(put(path+"/program").with(coach).contentType("application/json")
                         .content("{\"file_id\":\""+CURRENT+"\",\"expected_revision\":0}"))
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ASSESSMENT_REQUIRED"));
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("BASIC_INFO_REQUIRED"));
         verifyNoInteractions(storage);
         db.update("insert into subscription_assessments (subscription_id, submitted_at) values (?, now())", id);
+        mvc.perform(get(path).with(coach)).andExpect(jsonPath("$.data.workflow_status").value("WAITING_FOR_BASIC_INFO"))
+                .andExpect(jsonPath("$.data.can_send_program").value(false));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                dynamicPrograms.publish(1, id, 0, 1, java.util.List.of("WORKOUT")))
+                .isInstanceOfSatisfying(ir.vigoapp.user.api.ApiException.class,
+                        e -> org.assertj.core.api.Assertions.assertThat(e.code).isEqualTo("BASIC_INFO_REQUIRED"));
+        // Link the offline entry, then let the athlete (not the coach) provide the data.
+        db.update("update plan_subscriptions set athlete_id=2 where id=?", id);
+        entityManager.clear();
+        String info = "{\"ageYears\":28,\"heightCm\":178.5,\"weightKg\":75.2}";
+        mvc.perform(put(path+"/basic-info").with(coach).contentType("application/json").content(info))
+                .andExpect(status().isForbidden());
+        mvc.perform(put(MINE+"/"+id+"/basic-info").with(user("2").roles("ATHLETE"))
+                        .contentType("application/json").content(info))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("COMPLETED"));
         mvc.perform(get(path).with(coach)).andExpect(jsonPath("$.data.workflow_status").value("WAITING_FOR_PROGRAM"))
                 .andExpect(jsonPath("$.data.can_send_program").value(true));
         mvc.perform(patch(path).with(coach).contentType("application/json").content("{\"amount\":150000}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.amount").value(150000));
         mvc.perform(patch(ROOT+"/10/cancel").with(coach))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("NOT_COACH_ASSIGNED"));
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void manualAssignmentRequiresBasicInfoFromTheCorrectActor() throws Exception {
+        setupPlan(21,201);
+        var coach = user("1").roles("COACH");
+        var athlete = user("2").roles("ATHLETE");
+        String url = "/api/v1/coaches/me/athletes/201/subscriptions";
+        String request = """
+                {"planId":21,"assessmentRequired":false,"idempotencyKey":"%s"}
+                """.formatted(UUID.randomUUID()).strip();
+        mvc.perform(post(url).with(coach).contentType("application/json").content(request))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("BASIC_INFO_REQUIRED"));
+        String valid = "{\"ageYears\":28,\"heightCm\":178.5,\"weightKg\":75.2}";
+        String payload = request.substring(0, request.length()-1) + ",\"basicInfo\":" + valid + "}";
+        mvc.perform(post(url).with(coach).contentType("application/json").content(payload.replace("75.2","-1")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(url).with(coach).contentType("application/json").content(payload.replace("28","28.9")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post(url).with(coach).contentType("application/json").content(payload.replace("false","true")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("BASIC_INFO_ATHLETE_ONLY"));
+        long id = createTerm(201, payload, "WAITING_FOR_PROGRAM");
+        String coachPath = ROOT + "/" + id + "/basic-info";
+        String athletePath = MINE + "/" + id + "/basic-info";
+        mvc.perform(get(coachPath).with(coach)).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.data.responder").value("COACH"))
+                .andExpect(jsonPath("$.data.basicInfo.weightKg").value(75.2));
+        mvc.perform(post(url).with(coach).contentType("application/json").content(payload.replace("75.2","76.2")))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ASSIGNMENT_KEY_REUSED"));
+        mvc.perform(get(athletePath).with(athlete)).andExpect(status().isNotFound());
+        db.update("update plan_subscriptions set athlete_id=2 where id=?", id);
+        entityManager.clear();
+        mvc.perform(get(athletePath).with(athlete)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.basicInfo.ageYears").value(28));
+        mvc.perform(put(athletePath).with(athlete).contentType("application/json").content(valid))
+                .andExpect(status().isForbidden());
+        mvc.perform(put(coachPath).with(coach).contentType("application/json").content(valid.replace("75.2","76.2")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.basicInfo.weightKg").value(76.2));
+        mvc.perform(get(athletePath).with(user("3").roles("ATHLETE"))).andExpect(status().isNotFound());
+        mvc.perform(delete(ROOT + "/" + id).with(coach)).andExpect(status().isNoContent());
+        mvc.perform(get(coachPath).with(coach)).andExpect(status().isNotFound());
+        mvc.perform(get(athletePath).with(athlete)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void coachBasicInfoHistoryIsChronologicalAndScopedToOwnRosterAndSubscriptions() throws Exception {
+        setupPlan(29, 211);
+        db.update("insert into users values (44,'History athlete')");
+        db.update("update coach_athletes set user_id=44 where id=211");
+        db.update("insert into coach_athletes (id,coach_id,user_id) values (212,3,44),(213,1,null),(214,1,null)");
+        db.execute("""
+                insert into plan_subscriptions
+                    (id,coach_id,plan_id,athlete_id,roster_athlete_id,status,starts_at,ends_at,created_at,
+                     basic_age_years,basic_height_cm,basic_weight_kg)
+                values
+                    (900,1,29,44,211,'ACTIVE',dateadd(day,-1,now()),dateadd(day,30,now()),now(),28,178.5,75.2),
+                    (901,1,29,44,null,'EXPIRED',dateadd(day,-90,now()),dateadd(day,-60,now()),now(),27,178.5,80.2),
+                    (902,1,29,44,211,'CANCELLED',dateadd(day,-1,now()),dateadd(day,30,now()),now(),28,178.5,76.1),
+                    (903,3,29,44,212,'ACTIVE',now(),dateadd(day,30,now()),now(),28,178.5,99),
+                    (904,1,29,44,null,'ACTIVE',now(),dateadd(day,30,now()),now(),28,178.5,97),
+                    (905,1,29,44,null,'PENDING_PAYMENT',now(),dateadd(day,30,now()),now(),28,178.5,96),
+                    (906,1,29,44,null,'EXPIRED',dateadd(day,-120,now()),dateadd(day,-90,now()),now(),null,null,null),
+                    (907,1,29,null,213,'ACTIVE',now(),dateadd(day,30,now()),now(),30,180,81),
+                    (908,1,29,44,null,'ACTIVE',dateadd(day,30,now()),dateadd(day,60,now()),now(),28,178.5,74);
+                update plan_subscriptions set deleted_at=now() where id=904;
+                update plan_subscriptions set starts_at=(select starts_at from plan_subscriptions where id=900) where id=902;
+                """);
+        String path = "/api/v1/coaches/me/athletes/211/basic-info/history";
+        var coach = user("1").roles("COACH");
+        mvc.perform(get(path).with(coach))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.data.rosterAthleteId").value(211))
+                .andExpect(jsonPath("$.data.points.length()").value(4))
+                .andExpect(jsonPath("$.data.points[*].subscriptionId", org.hamcrest.Matchers.contains(901,900,902,908)))
+                .andExpect(jsonPath("$.data.points[0].planTitle").value("Golden"))
+                .andExpect(jsonPath("$.data.points[0].ageYears").value(27))
+                .andExpect(jsonPath("$.data.points[0].heightCm").value(178.5))
+                .andExpect(jsonPath("$.data.points[0].weightKg").value(80.2));
+        mvc.perform(get(path.replace("211", "212")).with(coach)).andExpect(status().isNotFound());
+        mvc.perform(get(path.replace("211", "999")).with(coach)).andExpect(status().isNotFound());
+        mvc.perform(get(path.replace("211", "213")).with(coach)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.points[0].subscriptionId").value(907));
+        mvc.perform(get(path.replace("211", "214")).with(coach)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.points").isEmpty());
+        mvc.perform(get(path).with(user("44").roles("ATHLETE"))).andExpect(status().isForbidden());
+        mvc.perform(get(path).with(user("44").roles("ADMIN"))).andExpect(status().isForbidden());
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
     }
 }

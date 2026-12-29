@@ -38,7 +38,9 @@ public final class ProgramSchema {
                   athlete_id bigint, order_id bigint, status varchar, starts_at timestamp with time zone, ends_at timestamp with time zone,
                   created_at timestamp with time zone, updated_at timestamp with time zone, quote_title varchar, quote_amount bigint,
                   quote_currency varchar, quote_duration_days integer, roster_athlete_id bigint, assignment_key uuid, assignment_fingerprint varchar,
-                  assessment_required boolean default false, coach_note varchar, deleted_at timestamp with time zone);
+                  assessment_required boolean default false, coach_note varchar, deleted_at timestamp with time zone,
+                  basic_info_required boolean not null default false, basic_age_years integer,
+                  basic_height_cm numeric(5,2), basic_weight_kg numeric(5,2));
                 create table plan_purchases (id bigint primary key, coach_id bigint, athlete_id bigint,
                   plan_id bigint, subscription_id bigint, order_id bigint);
                 create table plan_purchase_assessment_scopes (purchase_id bigint, form_version integer, services varchar, subscription_id bigint);
@@ -100,6 +102,7 @@ public final class ProgramSchema {
                   position smallint not null, supplement_id bigint, supplement_name varchar(120) not null, dose numeric(8,2) not null,
                   unit varchar(12) not null, timing varchar(16) not null, frequency varchar(16) not null, notes varchar(400));
                 """);
+        db.execute(new ClassPathResource("db/migration/V39__subscription_early_end.sql").getContentAsString(UTF_8));
         String previous = new ClassPathResource("db/migration/V29__coach_assigned_programs.sql").getContentAsString(UTF_8);
         db.execute(previous.substring(previous.indexOf("CREATE OR REPLACE VIEW")));
         String migration = new ClassPathResource("db/migration/V31__incremental_program_delivery.sql").getContentAsString(UTF_8);

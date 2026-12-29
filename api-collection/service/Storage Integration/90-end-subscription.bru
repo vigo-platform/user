@@ -1,0 +1,35 @@
+meta {
+  name: 90 End subscription early
+  type: http
+  seq: 25
+}
+
+patch {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{end_subscription_id}}/end
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+tests {
+  test("End subscription without removing history", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { data } = res.getBody();
+    expect(data.subscription_status).to.equal("EXPIRED");
+    expect(data.workflow_status).to.equal("EXPIRED");
+    expect(data.can_end).to.equal(false);
+    expect(data.ended_at).to.equal(data.ends_at);
+    expect(["COACH_ENDED", "NATURAL_EXPIRY"]).to.include(data.end_reason);
+  });
+}
+
+docs {
+  COACH. End any owned live subscription immediately, regardless of purchase or assignment.
+  Set USER_END_SUBSCRIPTION_ID explicitly to a disposable test term; no body.
+  Repeating returns the same end timestamp and reason; a naturally expired term stays NATURAL_EXPIRY.
+  Scheduled, cancelled or pending-payment terms: 409 SUBSCRIPTION_NOT_ACTIVE.
+  Other coach's, deleted or missing term: 404. No refund, deletion or new publication.
+}

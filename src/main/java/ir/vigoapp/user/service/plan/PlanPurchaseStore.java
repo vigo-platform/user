@@ -6,6 +6,7 @@ import ir.vigoapp.user.domain.AccountStatus;
 import ir.vigoapp.user.domain.CoachStatus;
 import ir.vigoapp.user.domain.Role;
 import ir.vigoapp.user.entity.plan.subscription.PlanPurchase;
+import ir.vigoapp.user.entity.plan.subscription.AthleteBasicInfo;
 import ir.vigoapp.user.entity.plan.subscription.PlanSubscription;
 import ir.vigoapp.user.repository.CoachPlanRepository;
 import ir.vigoapp.user.repository.PlanPurchaseRepository;
@@ -43,7 +44,7 @@ class PlanPurchaseStore {
     }
 
     @Transactional
-    public PlanPurchase prepare(long athleteId, long planId, UUID purchaseKey) {
+    public PlanPurchase prepare(long athleteId, long planId, UUID purchaseKey, AthleteBasicInfo basicInfo) {
         // Serialize concurrent replays from the same athlete before calling Order.
         var athlete = users.lock(athleteId).orElseThrow(ApiException::forbidden);
         if (athlete.getRole() != Role.ATHLETE || athlete.getStatus() != AccountStatus.ACTIVE) {
@@ -53,12 +54,22 @@ class PlanPurchaseStore {
         if (existing.isPresent()) {
             var purchase = existing.get();
             if (purchase.getPlanId() != planId) throw ApiException.conflict("PURCHASE_KEY_REUSED");
+            if (purchase.getBasicInfo() != null && (basicInfo == null
+                    || !purchase.getBasicInfo().canonical().equals(basicInfo.canonical()))) {
+                throw ApiException.conflict("PURCHASE_KEY_REUSED");
+            }
             // Returning an existing Order ID is always safe. Retrying an unbound
             // reference can create a new payable order, so require a valid scope.
             if (purchase.getOrderId() == null) {
                 requireAssessmentEnabled();
                 if (!purchases.hasSupportedAssessmentScope(purchase.getId())) {
                     throw ApiException.conflict("ASSESSMENT_SCOPE_UNAVAILABLE");
+                }
+                // An old reference without a bound order is still a new payable
+                // checkout. Capture the information before creating its Order.
+                if (purchase.getBasicInfo() == null) {
+                    SubscriptionBasicInfoService.requireProvided(basicInfo);
+                    purchase.setBasicInfo(basicInfo);
                 }
             }
             return purchase;
@@ -67,6 +78,7 @@ class PlanPurchaseStore {
         // The website requires an assessment. Do not start a payable order that
         // would create a subscription the athlete cannot complete or receive.
         requireAssessmentEnabled();
+        SubscriptionBasicInfoService.requireProvided(basicInfo);
         var plan = plans.lockForPurchase(planId).orElseThrow(ApiException::notFound);
         var coach = plan.getCoach();
         if (plan.isPrivateOnly() || coach.getStatus() != CoachStatus.APPROVED || coach.getUser().getRole() != Role.COACH
@@ -84,6 +96,7 @@ class PlanPurchaseStore {
         purchase.setCoachId(plan.getCoachId());
         purchase.setAthleteId(athleteId);
         purchase.setPurchaseKey(purchaseKey);
+        purchase.setBasicInfo(basicInfo);
         purchase.setQuoteTitle(plan.getTitle());
         purchase.setQuoteAmount(plan.getPrice());
         purchase.setQuoteCurrency(plan.getCurrency());
@@ -107,6 +120,22 @@ class PlanPurchaseStore {
         bindOrder(purchaseReference, orderId);
     }
 
+    /**
+     * The current Order callback is emitted exclusively by fake-payment.
+     * Persist its evidence before attempting subscription activation; a retry
+     * must never replace the first settlement or classify legacy UNKNOWN as REAL.
+     * A future real-payment integration must explicitly convey its classification.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public Instant recordSettlement(long purchaseReference, long orderId, Instant settledAt) {
+        var purchase = bindOrder(purchaseReference, orderId);
+        if (purchase.getSettledAt() == null) {
+            purchase.setSettledAt(settledAt.truncatedTo(ChronoUnit.MICROS));
+            purchase.setSettlementKind("TEST");
+        }
+        return purchase.getSettledAt();
+    }
+
     @Transactional
     public void activate(long purchaseReference, long orderId, Instant settledAt) {
         var athleteId = purchases.findAthleteId(purchaseReference).orElseThrow(ApiException::notFound);
@@ -128,6 +157,8 @@ class PlanPurchaseStore {
         subscription.setCoachId(purchase.getCoachId());
         subscription.setAthleteId(purchase.getAthleteId());
         subscription.setOrderId(orderId);
+        subscription.setBasicInfo(purchase.getBasicInfo());
+        subscription.setBasicInfoRequired(purchase.getBasicInfo() != null);
         subscription.setQuoteTitle(purchase.getQuoteTitle());
         subscription.setQuoteAmount(purchase.getQuoteAmount());
         subscription.setQuoteCurrency(purchase.getQuoteCurrency());

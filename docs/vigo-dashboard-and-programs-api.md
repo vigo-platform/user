@@ -57,7 +57,7 @@
 | Role | Statistics / actions |
 | --- | --- |
 | Coach | `totalAthletes, connectedAthletes, activeSubscriptions, pendingPrograms, deliveredPrograms, expiringSubscriptions` |
-| Athlete | `activeSubscriptions, expiringSubscriptions`; actions: `pendingAssessments, pendingPrograms` |
+| Athlete | `activeSubscriptions, expiringSubscriptions`; actions: `pendingAssessments, pendingBasicInfo, pendingPrograms` |
 | Admin | `totalUsers, totalAthletes, totalCoaches, suspendedUsers, activeSubscriptions, activePlans, newUsersLast7Days`; actions: `pendingCoachApplications, pendingCoachProfiles` |
 
 Coach pending cards include `subscriptionId, rosterAthleteId, athleteId, athleteDisplayName, accountLinked, planId, planTitle, source, workflowStatus, assessmentStatus, endsAt, requiredServices, missingServices, sharedFileAvailable, canPublish, programRevision`. The queue excludes terms waiting on an athlete's assessment. Athlete published cards include `subscriptionId, coachId, coachDisplayName, planId, planTitle, source, programRevision, programAssignedAt, endsAt, publishedServices, sharedFileAvailable`. Open the relevant detail route before writing changes. The three/two/one SELECT budgets were tested with mock identity (authentication excluded).
@@ -157,9 +157,11 @@ For unlocked plan structural edits, use PATCH's `includes: [{code}]`, `fields: [
 | S57 | `GET /api/v1/coaches/me/subscriptions/{subscriptionId}` | COACH; subscription progress summary |
 | S58 | `PATCH /api/v1/coaches/me/subscriptions/{subscriptionId}` | COACH; manual term only; `{amount,description}`; empty description clears note |
 | S59 | `PATCH /api/v1/coaches/me/subscriptions/{subscriptionId}/cancel` | COACH; manual term only; repeat safe |
+| S90 | `PATCH /api/v1/coaches/me/subscriptions/{subscriptionId}/end` | COACH; finish an owned live purchased/manual term; no body; 200 summary; repeat safe |
 | S87 | `DELETE /api/v1/coaches/me/subscriptions/{subscriptionId}` | COACH; soft-delete purchased or manual term; 204; repeat safe |
 | **S60** | `GET /api/v1/coaches/me/athletes/{athleteId}/programs/latest` | **COACH; latest published program and current file IDs** |
-| A01 | `POST /api/v1/users/me/plans/{planId}/purchase` | ATHLETE; `{idempotencyKey}` or Idempotency-Key header → `{orderId}` |
+| S91 | `GET /api/v1/coaches/me/athletes/{athleteId}/basic-info/history` | COACH; complete age/height/weight measurements by subscription start, only own roster and terms → `{rosterAthleteId,points}`; see [basic info API](subscription-basic-info-api.md) |
+| A01 | `POST /api/v1/users/me/plans/{planId}/purchase` | ATHLETE; `{idempotencyKey,basicInfo}` (key may be in Idempotency-Key header) → `{orderId}` |
 | A02/A03 | `GET /api/v1/users/me/subscriptions` | ATHLETE; page, `active=true` by default, false for expired/cancelled → subscription page |
 | S46 | `GET /api/v1/coaches/me/subscriptions` | COACH; page, optional `rosterAthleteId,delivered` → progress summary page |
 
@@ -167,6 +169,7 @@ For unlocked plan structural edits, use PATCH's `includes: [{code}]`, `fields: [
 {
   "planId": 43,
   "assessmentRequired": false,
+  "basicInfo": {"ageYears": 28, "heightCm": 178.5, "weightKg": 75.2},
   "idempotencyKey": "f606bf27-4807-4064-8fde-645e3b17d252",
   "startsAt": "2026-12-22T08:00:00Z",
   "durationDays": 60,
@@ -175,19 +178,21 @@ For unlocked plan structural edits, use PATCH's `includes: [{code}]`, `fields: [
 }
 ```
 
-S55 requires planId, assessmentRequired, idempotencyKey. startsAt defaults to now; durationDays (1–365) and nonnegative amount default to the plan quote. Description is optional (max 2000 characters). Generate a fresh UUID per new enrollment or purchase; reuse the original body and UUID when retrying, including after a timeout. Site checkout blocks new payable orders if assessment is disabled or a valid scope cannot be captured; existing bound order IDs can be replayed.
+S55 requires planId, assessmentRequired, idempotencyKey; basicInfo is required when assessmentRequired is false and must be omitted when true. Athlete purchase requires basicInfo before checkout. See [basic info API](subscription-basic-info-api.md). startsAt defaults to now; durationDays (1–365) and nonnegative amount default to the plan quote. Description is optional (max 2000 characters). Generate a fresh UUID per new enrollment or purchase; reuse the original body and UUID when retrying, including after a timeout. Site checkout blocks new payable orders if assessment is disabled or a valid scope cannot be captured; existing bound order IDs can be replayed.
 
 S55 rejects a new assignment with `409 SUBSCRIPTION_OVERLAP` when this roster entry or its linked account already has an active subscription to the same plan, or the requested dates overlap an active/scheduled term. Both purchased and manually assigned terms count. Other plans remain independent.
 
 S87 accepts no body and returns HTTP 204 with no response body. Only the owning coach can delete; foreign or unknown IDs return 404. Legacy pending-payment terms return 409 `SUBSCRIPTION_PAYMENT_PENDING`. A removed subscription disappears from both coaches' and athletes' active/past lists, dashboard counts and latest-program lookup; all subscription-specific access returns 404. Its purchase, assessment, file and dynamic revision records are preserved. No refund or Storage deletion is performed. Already issued signed links remain valid until their existing expiry. New checkout/assignment must use a fresh idempotency key; old assignment key returns 409 `SUBSCRIPTION_DELETED`. Settlement replays for the original purchase do not restore access.
 
-### Coach progress response (S46, S55–S59)
+S90 ends the whole subscription immediately (all services), just like natural expiry. The actual deadline becomes the server time, the original scheduled deadline is preserved, and status/workflow become `EXPIRED` with `end_reason=COACH_ENDED`. Expired terms remain in both accounts' history; no refund, deletion or new publication. See [early end API](subscription-early-end-api.md) for the front-end contract.
+
+### Coach progress response (S46, S55–S59, S90)
 
 - Identity: `subscription_id, athlete_id, athlete_display_name, roster_athlete_id, account_linked, plan_id, plan_title, source`.
-- Term: `subscription_status, starts_at, ends_at, amount, currency, duration_days, description`.
-- Delivery: `assessment_status, delivery_status, workflow_status, program_revision, program_assigned_at, can_send_program, can_publish, shared_file_available, required_services, draft_services, missing_services, published_services`.
+- Term: `subscription_status, starts_at, ends_at, scheduled_ends_at, ended_at, end_reason, can_end, amount, currency, duration_days, description`.
+- Delivery: `basic_info_status, basic_info_responder, assessment_status, delivery_status, workflow_status, program_revision, program_assigned_at, can_send_program, can_publish, shared_file_available, required_services, draft_services, missing_services, published_services`.
 
-Athlete subscription lists use camelCase and include `orderId, coachId, planArchived, status, createdAt` in addition to subscription, plan, quote, time, assessment, delivery and published-service information. They exclude coach notes, draft files and draft activity. Source is `SITE_PURCHASE, COACH_ASSIGNED, LEGACY`.
+Athlete subscription lists use camelCase and include `orderId, coachId, planArchived, status, createdAt` in addition to subscription, plan, quote, time, assessment, delivery and published-service information. They exclude coach notes, draft files and draft activity. Source is `SITE_PURCHASE, COACH_ASSIGNED, LEGACY`. Athlete lists also return `scheduledEndsAt, endedAt, endReason`.
 
 ### Latest published program — S60
 
@@ -231,7 +236,7 @@ Example success `data` (program fields abbreviated; the actual response uses the
 
 ## 6. Assessment
 
-**Business:** existing assessment questions depend on the subscription's stored scope. Website checkout and manual enrollment with assessmentRequired=true require final submission before personal files may be uploaded or published. A private draft does not satisfy this condition.
+**Business:** existing assessment questions depend on the subscription's stored scope. Website checkout and manual enrollment with assessmentRequired=true require final submission and separate basic info completion before personal files may be uploaded or published or a dynamic program may be published. Private dynamic program drafts may be prepared before assessment, but neither a saved program draft nor an assessment draft satisfies this condition.
 
 | Bruno | Method and path | Access / data |
 | --- | --- | --- |
@@ -313,6 +318,12 @@ whole private draft. Keep all sections that should remain in the draft; omitted 
 are removed. Saving does not deliver anything or change existing publications.
 
 Request 67 uses `POST /api/v1/coaches/me/subscriptions/{subscription_id}/program/publish`.
+Publication (all kinds or a selected subset) requires a submitted assessment when
+assessment is required. An unsubmitted assessment returns 409 `ASSESSMENT_REQUIRED`;
+a missing or unsupported scope returns 409 `ASSESSMENT_SCOPE_UNAVAILABLE`.
+Manual enrollment without assessment can publish immediately on a live term.
+An unsuccessful publication leaves the private draft, current deliveries, revision
+and notification outbox unchanged; previously published programs remain accessible.
 To publish only the workout section from the stored draft, send:
 
 ```json
@@ -356,6 +367,7 @@ Use `workflow_status` (coach) / `workflowStatus` (athlete). `delivery_status` is
 | --- | --- |
 | PENDING_PAYMENT | Wait for Order settlement, if a pending legacy record exists. |
 | SCHEDULED | Term starts in the future; wait before personal upload. |
+| WAITING_FOR_BASIC_INFO | Athlete completes the separate mandatory basic information. |
 | WAITING_FOR_ASSESSMENT | Athlete submits the required form. |
 | ASSESSMENT_SCOPE_UNAVAILABLE | Escalate missing scope; do not bypass assessment. |
 | WAITING_FOR_PROGRAM | Coach prepares personal files. |
@@ -392,6 +404,6 @@ Example error envelope uses `success:false`, `code:"PROGRAM_DRAFT_REQUIRED"`, `m
 
 - Apply Flyway V31 on startup to upgrade the delivery and file catalog views and index. No endpoint or payload-shape change. Earlier migrations V28–V30 are unchanged.
 - Enable `APP_ASSESSMENT_ENABLED=true` for new site purchases / manual assessment terms. Enable `PROGRAM_UPLOAD_ENABLED=true` for personal/shared upload. Configure trusted Storage and Order access; use disposable plans and users for destructive tests.
-- Open `api-collection/service` in Bruno. Use its `.env.example`. Set `USER_BEARER_TOKEN` to the required role; `USER_PURCHASE_PLAN_ID, USER_PURCHASE_KEY` for checkout; `USER_ROSTER_ATHLETE_ID, USER_ASSIGNMENT_KEY` for enrollment and S60; `USER_SHARED_PLAN_ID, USER_SHARED_FILE_ID, USER_PROGRAM_SUBSCRIPTION_ID` for delivery. Select each service/file in folder variables. Set explicit discard/detach/cancel/delete IDs before destructive operations (`USER_DELETE_SUBSCRIPTION_ID` for S87).
+- Open `api-collection/service` in Bruno. Use its `.env.example`. Set `USER_BEARER_TOKEN` to the required role; `USER_PURCHASE_PLAN_ID, USER_PURCHASE_KEY` for checkout; `USER_ROSTER_ATHLETE_ID, USER_ASSIGNMENT_KEY` for enrollment and S60; `USER_SHARED_PLAN_ID, USER_SHARED_FILE_ID, USER_PROGRAM_SUBSCRIPTION_ID` for delivery. Select each service/file in folder variables. Set explicit discard/detach/cancel/delete IDs before destructive operations (`USER_DELETE_SUBSCRIPTION_ID` for S87 and `USER_END_SUBSCRIPTION_ID` for S90).
 - S60 was tested for no history, unlinked athlete, multi-coach isolation, latest revision, expired history and invalid access, with no Storage calls. Incremental-delivery MVC/H2 tests cover first partial publication, completion, single-service replacement, retries, history, latest files, download access and dashboard filters. Real PostgreSQL/Docker end-to-end testing remains required in a suitable environment.
 

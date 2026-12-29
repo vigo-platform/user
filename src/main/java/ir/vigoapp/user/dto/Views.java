@@ -13,9 +13,10 @@ import java.time.*;
 import java.util.*;
 public final class Views {
  private Views() {}
- public record Profile(long userId,String email,String displayName,String phone,String avatarUrl,LocalDate birthDate,Gender gender,Role role,AccountStatus status,Instant createdAt,Instant updatedAt) {}
+ public record Profile(long userId,String email,String displayName,String phone,String avatarUrl,LocalDate birthDate,Gender gender,Role role,AccountStatus status,Instant createdAt,Instant updatedAt,boolean twoFactorEnabled) {}
+ public record TwoFactor(boolean twoFactorEnabled) {}
  public record Paged<T>(int page,int size,long totalElements,int totalPages,List<T> content) {}
- public static Profile profile(UserAccount u) { return new Profile(u.getId(),u.getEmail(),u.getDisplayName(),restPhone(u),u.getAvatarUrl(),u.getBirthDate(),u.getGender(),u.getRole(),u.getStatus(),u.getCreatedAt(),u.getUpdatedAt()); }
+ public static Profile profile(UserAccount u) { return new Profile(u.getId(),u.getEmail(),u.getDisplayName(),restPhone(u),u.getAvatarUrl(),u.getBirthDate(),u.getGender(),u.getRole(),u.getStatus(),u.getCreatedAt(),u.getUpdatedAt(),u.isTwoFactorAuthentication()); }
  // REST contract exposes only a verified phone; Iranian numbers use its local 09 format.
  static String restPhone(UserAccount u) { return u.isPhoneVerified()?u.getPhone():null; }
  public static Map<String,Object> coach(CoachProfile c,boolean privateView,ObjectMapper json) {

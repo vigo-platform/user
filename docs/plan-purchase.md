@@ -9,11 +9,12 @@ POST /api/v1/users/me/plans/42/purchase
 Authorization: Bearer <athlete-access-token>
 Content-Type: application/json
 
-{"idempotencyKey":"7ebda44d-e116-4cfd-a29a-c31e9333c7c4"}
+{"idempotencyKey":"7ebda44d-e116-4cfd-a29a-c31e9333c7c4",
+ "basicInfo":{"ageYears":28,"heightCm":178.5,"weightKg":75.2}}
 ```
 
 Generate a UUID per intended purchase and reuse it on retries. The UUID can also
-be sent in the `Idempotency-Key` header with an empty body. If both are supplied,
+be sent in the `Idempotency-Key` header; include `basicInfo` in the JSON body for new orders. If both keys are supplied,
 they must match. User reads the price and duration from its catalog and saves
 an internal purchase reference and the quote. It then calls
 `vigo.order.v1.OrderService/CreatePlanOrder` using
@@ -23,7 +24,7 @@ A successful request returns HTTP `200` with `data: {"orderId":9001}`.
 Use the returned `orderId` with the [Order service](https://github.com/vigo-platform/order)
 to view order details and complete checkout. If order creation returns
 `503 ORDER_UNAVAILABLE` or the client times out, retry the same POST with the
-same UUID. An earlier call may already have created the order.
+same UUID and original basicInfo. An earlier call may already have created the order. See [basic information](subscription-basic-info-api.md).
 
 ## Activate access after settlement
 
@@ -68,7 +69,8 @@ file actions separate on the athlete dashboard.
 
 | Field | Client action |
 | --- | --- |
-| `assessmentStatus` | For REQUIRED, open the existing assessment for this subscription. SUBMITTED allows personal delivery. SCOPE_UNAVAILABLE requires purchase review. NOT_REQUIRED covers manual terms without a form and legacy terms without orders. |
+| `basicInfoStatus`, `basicInfoResponder` | When REQUIRED, show the separate basic info form to the assigned responder. |
+| `assessmentStatus` | For REQUIRED, open the existing assessment for this subscription. SUBMITTED satisfies the assessment prerequisite; basic info must also be ready. SCOPE_UNAVAILABLE requires purchase review. NOT_REQUIRED covers manual terms without a form and legacy terms without orders. |
 | `workflowStatus`, `source` | Display the current step. COACH_ASSIGNED terms have a null orderId. SITE_PURCHASE and LEGACY are also supported. |
 | `requiredServices`, `publishedServices` | Show a download action for each published service of a live term. Draft files remain private. |
 | `deliveryStatus`, `programRevision`, `programAssignedAt` | Show the personal download when active and DELIVERED. Request `GET /api/v1/users/me/subscriptions/{subscription_id}/program/download-url?service=WORKOUT` using the selected service code. A waiting subscription has revision zero. |
@@ -85,7 +87,7 @@ coach operations and the assessment prerequisite.
 | `400` | Invalid purchase key, plan ID, filter or pagination. |
 | `401`, `403` | Invalid credentials or missing required athlete role. |
 | `404 NOT_FOUND` | Plan cannot be found. |
-| `409 PURCHASE_KEY_REUSED` | The athlete used the same purchase UUID for another plan. |
+| `409 PURCHASE_KEY_REUSED` | The athlete used the same purchase UUID for another plan or changed the original basic info. |
 | `409 ASSESSMENT_DISABLED` | New checkout is blocked while APP_ASSESSMENT_ENABLED is disabled. No order is created. |
 | `409 ASSESSMENT_SCOPE_UNAVAILABLE` | Assessment scope capture failed for this plan. |
 | `409 PLAN_PURCHASE_ALREADY_OPEN` | The athlete already has an active subscription to the plan. |

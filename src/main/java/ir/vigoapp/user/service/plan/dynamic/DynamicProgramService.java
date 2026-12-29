@@ -2,7 +2,7 @@ package ir.vigoapp.user.service.plan.dynamic;
 
 import ir.vigoapp.user.notification.NotificationCommands;
 import ir.vigoapp.user.api.ApiException;
-import ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus;
+import ir.vigoapp.user.domain.plan.subscription.SubscriptionLifecycle;
 import ir.vigoapp.user.dto.plan.DynamicProgram.AthleteDelivery;
 import ir.vigoapp.user.dto.plan.DynamicProgram.AthleteProgram;
 import ir.vigoapp.user.dto.plan.DynamicProgram.AssessmentInfo;
@@ -49,10 +49,12 @@ public class DynamicProgramService {
     private final ProgramEntitlements entitlements;
     private final ProgramStore store;
     private final NotificationCommands notifications;
+    private final SubscriptionProgramService subscriptionPrograms;
 
     public DynamicProgramService(ObjectMapper json, PlanSubscriptionRepository subscriptions,
                                  ProgramDeliveryRepository deliveries, ProgramCatalogRepository catalog,
-                                 ProgramEntitlements entitlements, ProgramStore store, NotificationCommands notifications) {
+                                 ProgramEntitlements entitlements, ProgramStore store, NotificationCommands notifications,
+                                 SubscriptionProgramService subscriptionPrograms) {
         this.json = json;
         this.subscriptions = subscriptions;
         this.deliveries = deliveries;
@@ -60,6 +62,7 @@ public class DynamicProgramService {
         this.entitlements = entitlements;
         this.store = store;
         this.notifications = notifications;
+        this.subscriptionPrograms = subscriptionPrograms;
     }
 
     // ------------------------------------------------------------------ C1 overview
@@ -68,10 +71,8 @@ public class DynamicProgramService {
     public Overview overview(long coachId, long subscriptionId) {
         var subscription = subscriptions.findCoachDetail(coachId, subscriptionId).orElseThrow(ApiException::notFound);
         Instant now = Instant.now();
-        var status = subscription.getStatus();
-        if (status == SubscriptionStatus.ACTIVE && subscription.getEndsAt() != null && !subscription.getEndsAt().isAfter(now)) {
-            status = SubscriptionStatus.EXPIRED;
-        }
+        var lifecycle = SubscriptionLifecycle.of(subscription.getStatus(), subscription.getStartsAt(),
+                subscription.getEndsAt(), subscription.getScheduledEndsAt(), now);
         var allowed = entitlements.allowedKinds(subscriptionId, subscription.getPlanId());
 
         var assessmentRow = store.assessment(subscriptionId);
@@ -103,8 +104,10 @@ public class DynamicProgramService {
                 !unpublishedKinds.isEmpty(), unpublishedKinds);
 
         return new Overview(subscription.getSubscriptionId(), subscription.getPlanId(), subscription.getAthleteId(),
-                subscription.getAthleteDisplayName(), subscription.getPlanTitle(), status,
-                subscription.getStartsAt(), subscription.getEndsAt(), allowed, assessment, delivery, draft);
+                subscription.getAthleteDisplayName(), subscription.getPlanTitle(), lifecycle.status(),
+                subscription.getStartsAt(), subscription.getEndsAt(), allowed, assessment, delivery, draft,
+                subscription.getBasicInfoStatus(), subscription.getBasicInfoResponder(),
+                lifecycle.scheduledEndsAt(), lifecycle.endedAt(), lifecycle.endReason(), lifecycle.canEnd());
     }
 
     // ------------------------------------------------------------------ C4 publish
@@ -115,6 +118,10 @@ public class DynamicProgramService {
         var subscription = subscriptions.findByIdAndCoachId(subscriptionId, coachId).orElseThrow(ApiException::notFound);
         SubscriptionProgramService.requireLive(subscription.getStatus(), subscription.getStartsAt(),
                 subscription.getEndsAt(), Instant.now());
+        // A private draft is allowed before assessment, but no publication (including a
+        // selected kind) may bypass the same prerequisite used by file delivery.
+        // The owned subscription is write-locked, just as in assessment submission.
+        subscriptionPrograms.requireProgramPrerequisites(subscriptionId);
         var latest = deliveries.latest(subscriptionId);
         int current = latest.map(LatestDelivery::revision).orElse(0);
         if (expectedRevision != current) {

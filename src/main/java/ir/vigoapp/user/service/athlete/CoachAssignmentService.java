@@ -2,6 +2,7 @@ package ir.vigoapp.user.service.athlete;
 
 import ir.vigoapp.user.notification.NotificationCommands;
 import ir.vigoapp.user.api.ApiException;
+import ir.vigoapp.user.domain.plan.subscription.SubscriptionLifecycle;
 import ir.vigoapp.user.dto.plan.CoachAssignment.Create;
 import ir.vigoapp.user.dto.plan.CoachAssignment.Edit;
 import ir.vigoapp.user.dto.plan.SubscriptionProgram.Summary;
@@ -12,6 +13,7 @@ import ir.vigoapp.user.repository.CoachPlanRepository;
 import ir.vigoapp.user.repository.PlanPurchaseRepository;
 import ir.vigoapp.user.repository.PlanSubscriptionRepository;
 import ir.vigoapp.user.service.plan.SubscriptionProgramService;
+import ir.vigoapp.user.service.plan.SubscriptionBasicInfoService;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.beans.factory.annotation.Value;
@@ -29,6 +31,7 @@ import java.nio.charset.StandardCharsets;
 
 import static ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus.ACTIVE;
 import static ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus.CANCELLED;
+import static ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus.EXPIRED;
 import static ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus.PENDING_PAYMENT;
 
 @Service
@@ -70,6 +73,11 @@ public class CoachAssignmentService {
             throw new ApiException(409, "ASSESSMENT_DISABLED", "Assessment is disabled",
                     "امکان ثبت فرم ارزیابی در این محیط فعال نیست");
         }
+        if (body.assessmentRequired() && body.basicInfo() != null) {
+            throw new ApiException(400, "BASIC_INFO_ATHLETE_ONLY", "The athlete must provide the basic information",
+                    "اطلاعات پایه را باید ورزشکار وارد کند");
+        }
+        if (!body.assessmentRequired()) SubscriptionBasicInfoService.requireProvided(body.basicInfo());
         if (includes.findCodesForPlan(plan.getId()).isEmpty()) {
             throw new ApiException(409, "PLAN_SERVICES_MISSING", "Select the plan services first",
                     "ابتدا خدمات پلن را تعیین کنید");
@@ -94,6 +102,8 @@ public class CoachAssignmentService {
         term.setAssignmentFingerprint(fingerprint);
         term.setPlanId(plan.getId());
         term.setAssessmentRequired(body.assessmentRequired());
+        term.setBasicInfoRequired(true);
+        term.setBasicInfo(body.basicInfo());
         term.setQuoteTitle(plan.getTitle());
         term.setQuoteAmount(body.amount() == null ? plan.getPrice() : body.amount());
         term.setQuoteCurrency(plan.getCurrency());
@@ -128,6 +138,7 @@ public class CoachAssignmentService {
         String input = athlete + "|" + body.planId() + "|" + body.assessmentRequired() + "|"
                 + body.startsAt() + "|" + body.durationDays() + "|" + body.amount() + "|"
                 + (body.description() == null ? "-" : "+" + body.description());
+        if (body.basicInfo() != null) input = "basic-info-v1|" + body.basicInfo().canonical() + "|" + input;
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(input.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException impossible) {
@@ -164,6 +175,25 @@ public class CoachAssignmentService {
             term.setUpdatedAt(Instant.now());
             subscriptions.flush();
         }
+        return programs.detail(coach, id);
+    }
+
+    /** Finish a live term as if its deadline had arrived. Never cancel, hide or refund it. */
+    public Summary end(long coach, long id) {
+        access.requireCoach(coach);
+        // Same lock as publication, assessment writes and deletion. Check time
+        // after acquiring the lock, so a delayed retry cannot rewrite natural expiry.
+        var term = subscriptions.findByIdAndCoachId(id, coach).orElseThrow(ApiException::notFound);
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        var lifecycle = SubscriptionLifecycle.of(term.getStatus(), term.getStartsAt(), term.getEndsAt(),
+                term.getScheduledEndsAt(), now);
+        if (lifecycle.status() == EXPIRED) return programs.detail(coach, id);
+        if (!lifecycle.canEnd()) throw ApiException.conflict("SUBSCRIPTION_NOT_ACTIVE");
+        term.setScheduledEndsAt(term.getEndsAt());
+        term.setEndsAt(now);
+        term.setStatus(EXPIRED);
+        term.setUpdatedAt(now);
+        subscriptions.flush();
         return programs.detail(coach, id);
     }
 

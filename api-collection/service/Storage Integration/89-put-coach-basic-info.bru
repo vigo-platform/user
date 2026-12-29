@@ -1,0 +1,31 @@
+meta {
+  name: PUT Coach Subscription Basic Info
+  type: http
+  seq: 89
+}
+
+put {
+  url: {{base_url}}/api/v1/coaches/me/subscriptions/{{subscription_id}}/basic-info
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+body:json {
+  {"ageYears": 28, "heightCm": 178.5, "weightKg": 75.2}
+}
+
+tests {
+  test("Basic info response", function () {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().data.status).to.equal("COMPLETED");
+    expect(res.getBody().data.responder).to.equal("COACH");
+  });
+}
+
+docs {
+  Only the assigned responder can update: ATHLETE for purchase or assessment assignment, COACH for manual assignment without assessment.
+}

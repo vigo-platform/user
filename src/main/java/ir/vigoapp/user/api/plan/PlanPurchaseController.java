@@ -36,7 +36,8 @@ public class PlanPurchaseController {
             throw new ApiException(400, "VALIDATION_FAILED", "A consistent idempotency key is required",
                     "کلید یکتای درخواست خرید الزامی است");
         }
-        var purchase = purchases.purchase(athleteId(authentication), planId, headerKey == null ? bodyKey : headerKey);
+        var purchase = purchases.purchase(athleteId(authentication), planId, headerKey == null ? bodyKey : headerKey,
+                request == null ? null : request.basicInfo());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Envelope.ok(purchase));
     }
 

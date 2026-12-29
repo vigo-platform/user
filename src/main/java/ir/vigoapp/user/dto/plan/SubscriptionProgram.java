@@ -2,6 +2,7 @@ package ir.vigoapp.user.dto.plan;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus;
+import ir.vigoapp.user.domain.plan.subscription.SubscriptionLifecycle.EndReason;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 
@@ -59,7 +60,13 @@ public final class SubscriptionProgram {
             Long amount, String currency, @JsonProperty("duration_days") Integer durationDays,
             String description,
             /** Source of the latest publication across file and dynamic deliveries; null when none. */
-            @JsonProperty("program_source") String programSource) { }
+            @JsonProperty("program_source") String programSource,
+            @JsonProperty("basic_info_status") String basicInfoStatus,
+            @JsonProperty("basic_info_responder") String basicInfoResponder,
+            @JsonProperty("scheduled_ends_at") Instant scheduledEndsAt,
+            @JsonProperty("ended_at") Instant endedAt,
+            @JsonProperty("end_reason") EndReason endReason,
+            @JsonProperty("can_end") boolean canEnd) { }
 
     public record ServiceFile(@NotBlank @Size(max=64) String service, @JsonProperty("file_id") @NotNull UUID fileId) { }
 

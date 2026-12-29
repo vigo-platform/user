@@ -7,6 +7,7 @@ import ir.vigoapp.contracts.storage.v1.FileStatus;
 import ir.vigoapp.contracts.storage.v1.FileVisibility;
 import ir.vigoapp.user.api.ApiException;
 import ir.vigoapp.user.domain.plan.subscription.SubscriptionStatus;
+import ir.vigoapp.user.domain.plan.subscription.SubscriptionLifecycle;
 import ir.vigoapp.user.dto.Views;
 import ir.vigoapp.user.dto.plan.SubscriptionProgram.Assignment;
 import ir.vigoapp.user.dto.plan.SubscriptionProgram.AssignmentRequest;
@@ -78,15 +79,15 @@ public class SubscriptionProgramService {
 
     static Summary summary(CoachSubscription row, Instant now) {
         boolean delivered = row.getDelivered();
-        var status = row.getStatus();
-        if (status == SubscriptionStatus.ACTIVE && row.getEndsAt() != null && !row.getEndsAt().isAfter(now)) {
-            status = SubscriptionStatus.EXPIRED;
-        }
+        var lifecycle = SubscriptionLifecycle.of(row.getStatus(), row.getStartsAt(), row.getEndsAt(),
+                row.getScheduledEndsAt(), now);
+        var status = lifecycle.status();
         var required = ProgramProgress.required(row.getRequiredServices());
         var drafts = ProgramProgress.codes(row.getDraftServices());
         var published = ProgramProgress.codes(row.getPublishedServices());
         var missing = required.stream().filter(code -> !drafts.contains(code) && !published.contains(code)).toList();
-        boolean eligible = live(status, row.getStartsAt(), row.getEndsAt(), now) && assessmentReady(row.getAssessmentStatus());
+        boolean eligible = live(status, row.getStartsAt(), row.getEndsAt(), now) && assessmentReady(row.getAssessmentStatus())
+                && !"REQUIRED".equals(row.getBasicInfoStatus());
         boolean ready = eligible && drafts.stream().anyMatch(required::contains);
         String workflow = ProgramProgress.workflow(row, now);
         if (!delivered && ready) workflow = "READY_TO_PUBLISH";
@@ -97,7 +98,8 @@ public class SubscriptionProgramService {
                 row.getAthleteId() != null, workflow, row.getSharedFileAvailable(), required, drafts,
                 missing, published,
                 ready, row.getAmount(), row.getCurrency(), row.getDurationDays(), row.getCoachNote(),
-                row.getProgramSource());
+                row.getProgramSource(), row.getBasicInfoStatus(), row.getBasicInfoResponder(),
+                lifecycle.scheduledEndsAt(), lifecycle.endedAt(), lifecycle.endReason(), lifecycle.canEnd());
     }
 
     static String selectService(String requested, List<String> services) {
@@ -124,7 +126,7 @@ public class SubscriptionProgramService {
         var current = assignments.latest(subscriptionId);
         var latest = deliveries.latest(subscriptionId);
         int revision = latest.map(LatestDelivery::revision).orElse(0);
-        requireAssessment(subscriptionId);
+        requireProgramPrerequisites(subscriptionId);
         var detail = subscriptions.findCoachDetail(coachId, subscriptionId).orElseThrow(ApiException::notFound);
         var required = ProgramProgress.required(detail.getRequiredServices());
         var bundle = request.files() != null ? request.files()
@@ -314,8 +316,14 @@ public class SubscriptionProgramService {
         return "SUBMITTED".equals(status) || "NOT_REQUIRED".equals(status);
     }
 
-    void requireAssessment(long subscriptionId) {
-        var state = subscriptions.findAssessmentStatus(subscriptionId).orElseThrow(ApiException::notFound);
+    /** Shared basic-info and assessment prerequisites for both file and dynamic publication, after locking the owned live subscription. */
+    public void requireProgramPrerequisites(long subscriptionId) {
+        var prerequisites = subscriptions.findProgramPrerequisites(subscriptionId).orElseThrow(ApiException::notFound);
+        if ("REQUIRED".equals(prerequisites.getBasicInfoStatus())) {
+            throw new ApiException(409, "BASIC_INFO_REQUIRED", "Basic athlete information must be completed first",
+                    "ابتدا اطلاعات پایه ورزشکار را تکمیل کنید");
+        }
+        var state = prerequisites.getAssessmentStatus();
         if (assessmentReady(state)) return;
         if ("REQUIRED".equals(state)) {
             throw new ApiException(409, "ASSESSMENT_REQUIRED", "The athlete must submit the assessment first",
@@ -326,8 +334,7 @@ public class SubscriptionProgramService {
     }
 
     private static boolean live(SubscriptionStatus status, Instant startsAt, Instant endsAt, Instant now) {
-        return status == SubscriptionStatus.ACTIVE && startsAt != null && !startsAt.isAfter(now)
-                && endsAt != null && endsAt.isAfter(now);
+        return SubscriptionLifecycle.isLive(status, startsAt, endsAt, now);
     }
 
     public static void requireLive(SubscriptionStatus status, Instant startsAt, Instant endsAt, Instant now) {
