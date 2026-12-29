@@ -7,7 +7,7 @@ import java.time.OffsetDateTime;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** Shared H2 fixture exercising the actual V31 read views. */
+/** Shared H2 fixture for the program read views. */
 public final class ProgramSchema {
     private ProgramSchema() {}
 
@@ -102,5 +102,9 @@ public final class ProgramSchema {
                 .getContentAsString(UTF_8));
         db.execute(new ClassPathResource("db/migration/V34__notification_command_outbox.sql")
                 .getContentAsString(UTF_8));
+        // H2 supports the ranking view. The LATERAL/array projection is tested on PostgreSQL.
+        String rollup = new ClassPathResource("db/migration/V35__subscription_status_rollup.sql")
+                .getContentAsString(UTF_8);
+        db.execute(rollup.substring(0, rollup.indexOf("CREATE OR REPLACE VIEW subscription_program_status")));
     }
 }

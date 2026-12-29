@@ -23,16 +23,19 @@ public class DashboardRepository {
             s.status = 'ACTIVE' AND s.starts_at <= :at AND s.ends_at > :at
             """;
 
-    // The view has one row per subscription regardless of the number of files or revisions.
+    // Keep the owner and live-term predicates inside the projection. OFFSET 0 prevents
+    // PostgreSQL from inlining the status expression into each aggregate filter.
     private static final String COUNTS = """
             SELECT count(*) AS active_count,
-                   count(*) FILTER (WHERE s.ends_at <= :soon) AS expiring,
-                   count(*) FILTER (WHERE NOT p.delivered AND p.assessment_status = 'REQUIRED') AS assessments,
-                   count(*) FILTER (WHERE NOT p.delivered AND p.assessment_status IN ('NOT_REQUIRED','SUBMITTED')) AS pending,
-                   count(*) FILTER (WHERE p.delivered) AS delivered
-            FROM plan_subscriptions s JOIN subscription_program_status p ON p.subscription_id = s.id
-            WHERE
-            """ + LIVE;
+                   count(*) FILTER (WHERE ends_at <= :soon) AS expiring,
+                   count(*) FILTER (WHERE NOT delivered AND assessment_status = 'REQUIRED') AS assessments,
+                   count(*) FILTER (WHERE NOT delivered AND assessment_status IN ('NOT_REQUIRED','SUBMITTED')) AS pending,
+                   count(*) FILTER (WHERE delivered) AS delivered
+            FROM (
+                SELECT s.ends_at, p.delivered, p.assessment_status
+                FROM plan_subscriptions s JOIN subscription_program_status p ON p.subscription_id = s.id
+                WHERE
+            """ + LIVE + " AND %s OFFSET 0 ROWS) live_terms";
 
     public CoachStats coachStats(long coach, Instant at, Instant soon) {
         // Aggregate separately so a roster entry with several terms still counts once.
@@ -41,8 +44,7 @@ public class DashboardRepository {
                     SELECT count(*) AS athletes, count(user_id) AS connected FROM coach_athletes
                     WHERE coach_id = :coach AND archived_at IS NULL
                 ) roster CROSS JOIN (
-                """ + COUNTS + """
-                AND s.coach_id = :coach
+                """ + COUNTS.formatted("s.coach_id = :coach") + """
                 ) terms
                 WHERE EXISTS (SELECT 1 FROM coach_profiles WHERE user_id = :coach AND status = 'APPROVED')
                 """).param("coach", coach).param("at", Timestamp.from(at)).param("soon", Timestamp.from(soon))
@@ -66,7 +68,7 @@ public class DashboardRepository {
     public record AthleteCounts(AthleteStats stats, AthleteActions actions) {}
 
     public AthleteCounts athleteStats(long athlete, Instant at, Instant soon) {
-        return jdbc.sql(COUNTS + " AND s.athlete_id = :athlete").param("athlete", athlete)
+        return jdbc.sql(COUNTS.formatted("s.athlete_id = :athlete")).param("athlete", athlete)
                 .param("at", Timestamp.from(at)).param("soon", Timestamp.from(soon))
                 .query((rs, i) -> new AthleteCounts(
                         new AthleteStats(rs.getLong("active_count"), rs.getLong("expiring")),

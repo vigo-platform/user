@@ -118,6 +118,44 @@ class DashboardApiTest {
     }
 
     @Test
+    @Transactional
+    void partialDynamicDeliveryCombinesWithFilesAndSupersedesOnlyTheSameService() throws Exception {
+        db.execute("""
+                insert into plan_file_assignments(file_id,subscription_id,revision,assigned_at,service_code)
+                  values (random_uuid(),12,1,dateadd(hour,-3,now()),'PROGRAM');
+                insert into subscription_program_revisions(subscription_id,revision,draft_version,coach_id,content)
+                  values (12,2,1,1,'{}');
+                insert into subscription_program_revision_services values (12,2,'NUTRITION');
+                """);
+        mvc.perform(get(COACH).with(user("1").roles("COACH")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.statistics.pendingPrograms").value(2))
+                .andExpect(jsonPath("$.data.actionRequired.lastFivePendingPrograms[1].missingServices.length()").value(1))
+                .andExpect(jsonPath("$.data.actionRequired.lastFivePendingPrograms[1].missingServices[0]").value("WORKOUT"));
+        mvc.perform(get(ATHLETE).with(user("2").roles("ATHLETE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.recentActivity.lastFivePrograms[0].publishedServices.length()").value(1))
+                .andExpect(jsonPath("$.data.recentActivity.lastFivePrograms[0].publishedServices[0]").value("NUTRITION"));
+        db.execute("""
+                insert into plan_file_assignments(file_id,subscription_id,revision,assigned_at,service_code)
+                  values (random_uuid(),12,3,now(),'WORKOUT');
+                insert into subscription_program_revisions(subscription_id,revision,draft_version,coach_id,content)
+                  values (12,4,2,1,'{}');
+                insert into subscription_program_revision_services values (12,4,'NUTRITION');
+                """);
+        mvc.perform(get(COACH).with(user("1").roles("COACH")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.statistics.deliveredPrograms").value(2))
+                .andExpect(jsonPath("$.data.statistics.pendingPrograms").value(1));
+        mvc.perform(get(ATHLETE).with(user("2").roles("ATHLETE")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.actionRequired.pendingPrograms").value(1))
+                .andExpect(jsonPath("$.data.recentActivity.lastFivePrograms[0].programRevision").value(4))
+                .andExpect(jsonPath("$.data.recentActivity.lastFivePrograms[0].publishedServices.length()").value(2))
+                .andExpect(jsonPath("$.data.recentActivity.lastFivePrograms[0].publishedServices[1]").value("WORKOUT"));
+    }
+
+    @Test
     void adminGetsOnlyAggregates() throws Exception {
         mvc.perform(get(ADMIN).with(user("5").roles("ADMIN"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.statistics.totalUsers").value(4))
