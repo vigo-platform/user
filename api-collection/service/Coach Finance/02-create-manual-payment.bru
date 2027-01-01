@@ -49,6 +49,7 @@ tests {
     const { success, data } = res.getBody();
     expect(success).to.equal(true);
     expect(data.source).to.equal("MANUAL");
+    expect(data.manualType).to.equal("MANUAL_ENTRY");
     expect(data.amount).to.equal("2500000");
     expect(data.status).to.be.oneOf(["RECORDED", "REVERSED"]);
     expect(data.id).to.be.a("number");

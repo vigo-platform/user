@@ -35,6 +35,7 @@ tests {
     expect(res.getHeader("cache-control")).to.include("no-store");
     const { data } = res.getBody();
     expect(data.source).to.equal("MANUAL");
+    expect(data.manualType).to.equal("MANUAL_ENTRY");
     expect(data.status).to.equal("REVERSED");
     expect(data.reversalReason).to.equal("Reversing test receipt");
     expect(data.reversedAt).to.be.a("string");

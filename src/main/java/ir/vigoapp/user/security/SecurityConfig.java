@@ -79,7 +79,7 @@ public class SecurityConfig {
     .requestMatchers(GET,SubscriptionBasicInfoController.COACH_PATH).hasRole("COACH")
     .requestMatchers(GET,SubscriptionBasicInfoController.COACH_HISTORY_PATH).hasRole("COACH")
     .requestMatchers(PUT,SubscriptionBasicInfoController.COACH_PATH).hasRole("COACH")
-    .requestMatchers(GET,CoachFinanceController.PATH).hasRole("COACH")
+    .requestMatchers(GET,CoachFinanceController.PATH,CoachFinanceController.PATH+"/series").hasRole("COACH")
     .requestMatchers(POST,CoachFinanceController.PATH+"/manual",
      CoachFinanceController.PATH+"/manual/{receiptId}/reverse").hasRole("COACH")
     .requestMatchers(GET,"/api/v1/coaches/me/dashboard").hasRole("COACH")

@@ -24,15 +24,20 @@ public class CoachFinanceRepository {
     }
 
     private static final String AGGREGATES = """
-            coalesce(sum(amount) FILTER (WHERE source = 'MANUAL' AND status = 'RECORDED'), 0)
+            coalesce(sum(amount) FILTER (WHERE manual_type = 'MANUAL_ENTRY' AND status = 'RECORDED'), 0)
                 + coalesce(sum(amount) FILTER (WHERE settlement_kind = 'REAL'), 0) AS received,
-            coalesce(sum(amount) FILTER (WHERE source = 'MANUAL'), 0) AS manual_gross,
-            coalesce(sum(amount) FILTER (WHERE source = 'MANUAL' AND status = 'REVERSED'), 0) AS manual_reversed,
-            coalesce(sum(amount) FILTER (WHERE source = 'MANUAL' AND status = 'RECORDED'), 0) AS manual_net,
+            coalesce(sum(amount) FILTER (WHERE manual_type = 'MANUAL_ENTRY'), 0) AS manual_gross,
+            coalesce(sum(amount) FILTER (WHERE manual_type = 'MANUAL_ENTRY' AND status = 'REVERSED'), 0) AS manual_reversed,
+            coalesce(sum(amount) FILTER (WHERE manual_type = 'MANUAL_ENTRY' AND status = 'RECORDED'), 0) AS manual_net,
             coalesce(sum(amount) FILTER (WHERE settlement_kind = 'REAL'), 0) AS vigo_real,
             coalesce(sum(amount) FILTER (WHERE settlement_kind = 'TEST'), 0) AS vigo_test,
             coalesce(sum(amount) FILTER (WHERE settlement_kind = 'UNKNOWN'), 0) AS vigo_unknown,
-            count(*) AS payment_count
+            count(*) AS payment_count,
+            coalesce(sum(amount) FILTER (WHERE manual_type = 'PLAN_ASSIGNMENT'), 0) AS assignment_amount,
+            coalesce(sum(amount) FILTER (WHERE manual_type = 'PLAN_ASSIGNMENT' OR
+                (manual_type = 'MANUAL_ENTRY' AND status = 'RECORDED')), 0) AS manual_accounting,
+            count(*) FILTER (WHERE manual_type = 'PLAN_ASSIGNMENT') AS assignment_count,
+            count(*) FILTER (WHERE manual_type = 'MANUAL_ENTRY') AS manual_entry_count
             """;
 
     public void requireCoach(long coach, boolean lock) {
@@ -51,13 +56,21 @@ public class CoachFinanceRepository {
         if (ids.isEmpty()) throw ApiException.notFound();
     }
 
+    public boolean supportsTimezone(String timezone) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = :timezone)",
+                Map.of("timezone", timezone), Boolean.class));
+    }
+
     private record Selection(String from, MapSqlParameterSource parameters) {}
 
     private static Selection select(long coach, Filter filter) {
         var params = new MapSqlParameterSource("coach", coach)
                 .addValue("from", Timestamp.from(ceilMicros(filter.from()))).addValue("to", Timestamp.from(ceilMicros(filter.to())));
-        var sql = new StringBuilder(" FROM coach_finance_payments WHERE coach_id = :coach AND paid_at >= :from AND paid_at < :to");
+        var sql = new StringBuilder(" FROM coach_finance_records WHERE coach_id = :coach AND paid_at >= :from AND paid_at < :to");
         if (filter.source() != Source.ALL) condition(sql, params, "source", filter.source().name());
+        if (filter.manualType() != null) condition(sql, params, "manual_type", filter.manualType().name());
+        if (filter.planId() != null) condition(sql, params, "plan_id", filter.planId());
         if (filter.coachAthleteId() != null) condition(sql, params, "coach_athlete_id", filter.coachAthleteId());
         if (filter.method() != null) condition(sql, params, "method", filter.method().name());
         if (filter.status() != null) condition(sql, params, "status", filter.status().name());
@@ -84,11 +97,17 @@ public class CoachFinanceRepository {
 
     public Map<LocalDate, Measures> timeline(long coach, Filter filter) {
         var query = select(coach, filter);
-        String local = "paid_at AT TIME ZONE 'Asia/Tehran'";
+        query.parameters().addValue("timezone", filter.timezone());
+        String local = "timezone(:timezone, paid_at)";
         String bucket = switch (filter.granularity()) {
             case DAY -> "date_trunc('day', " + local + ")";
-            case WEEK -> "date_trunc('week', (" + local + ") + interval '2 days') - interval '2 days'";
+            case WEEK -> {
+                query.parameters().addValue("weekShift", filter.weekStartsOn().getValue() - 1);
+                String shift = "(CAST(:weekShift AS integer) * interval '1 day')";
+                yield "date_trunc('week', " + local + " - " + shift + ") + " + shift;
+            }
             case MONTH -> "date_trunc('month', " + local + ")";
+            case QUARTER -> "date_trunc('quarter', " + local + ")";
         };
         return jdbc.query("SELECT (" + bucket + ")::date AS bucket, " + AGGREGATES + query.from()
                 + " GROUP BY 1 ORDER BY 1", query.parameters(), rs -> {
@@ -101,7 +120,14 @@ public class CoachFinanceRepository {
     public Page<Payment> payments(long coach, Filter filter, long count) {
         var query = select(coach, filter);
         var page = page(filter.page(), filter.size(), count);
-        var rows = jdbc.query("SELECT *" + query.from() + " ORDER BY paid_at DESC, source ASC, id DESC LIMIT :limit OFFSET :offset",
+        String sort = switch (filter.paymentSort()) {
+            case NEWEST -> "paid_at DESC";
+            case OLDEST -> "paid_at ASC";
+            case AMOUNT_DESC -> "amount DESC, paid_at DESC";
+            case AMOUNT_ASC -> "amount ASC, paid_at DESC";
+        };
+        var rows = jdbc.query("SELECT *" + query.from() + " ORDER BY " + sort
+                        + ", source ASC, id DESC, manual_type ASC NULLS LAST LIMIT :limit OFFSET :offset",
                 pagination(query.parameters(), page), (r, n) -> payment(r));
         return new Page<>(rows, page.page(), page.size(), count, page.totalPages());
     }
@@ -113,8 +139,14 @@ public class CoachFinanceRepository {
         long count = jdbc.queryForObject("SELECT count(*) FROM (SELECT 1" + query.from()
                 + grouping + ") athlete_groups", query.parameters(), Long.class);
         var page = page(filter.athletePage(), filter.athleteSize(), count);
+        String sort = switch (filter.athleteSort()) {
+            case RECEIVED_DESC -> "received DESC";
+            case RECEIVED_ASC -> "received ASC";
+            case MANUAL_ACCOUNTING_DESC -> "manual_accounting DESC";
+            case COUNT_DESC -> "payment_count DESC";
+        };
         var rows = jdbc.query("SELECT coach_athlete_id, athlete_id, athlete_name, " + AGGREGATES + query.from() + grouping
-                        + " ORDER BY received DESC, coach_athlete_id ASC NULLS LAST, athlete_id ASC NULLS LAST LIMIT :limit OFFSET :offset",
+                        + " ORDER BY " + sort + ", coach_athlete_id ASC NULLS LAST, athlete_id ASC NULLS LAST LIMIT :limit OFFSET :offset",
                 pagination(query.parameters(), page), (r, n) -> new AthleteGroup(r.getObject("coach_athlete_id", Long.class),
                         r.getObject("athlete_id", Long.class), r.getString("athlete_name"), measures(r)));
         return new Page<>(rows, page.page(), page.size(), count, page.totalPages());
@@ -133,7 +165,8 @@ public class CoachFinanceRepository {
     private static Measures measures(ResultSet r) throws SQLException {
         return new Measures(amount(r, "received"), amount(r, "manual_gross"), amount(r, "manual_reversed"),
                 amount(r, "manual_net"), amount(r, "vigo_real"), amount(r, "vigo_test"),
-                amount(r, "vigo_unknown"), r.getLong("payment_count"));
+                amount(r, "vigo_unknown"), r.getLong("payment_count"), amount(r, "assignment_amount"),
+                amount(r, "manual_accounting"), r.getLong("assignment_count"), r.getLong("manual_entry_count"));
     }
 
     private static String amount(ResultSet r, String field) throws SQLException {
@@ -155,6 +188,10 @@ public class CoachFinanceRepository {
         String name = r.getString("athlete_name"), amount = amount(r, "amount"), currency = r.getString("currency");
         var paid = instant(r, "paid_at");
         if (source == Source.MANUAL) {
+            if (ManualType.PLAN_ASSIGNMENT.name().equals(r.getString("manual_type"))) {
+                return new AssignmentPayment(id, source, roster, athlete, name, amount, currency, method, status, paid,
+                        r.getLong("subscription_id"), new Plan(r.getLong("plan_id"), r.getString("plan_title")), r.getString("note"));
+            }
             return new ManualPayment(id, source, roster, athlete, name, amount, currency, method, paid,
                     instant(r, "created_at"), status, r.getString("note"), instant(r, "reversed_at"), r.getString("reversal_reason"));
         }
@@ -180,7 +217,7 @@ public class CoachFinanceRepository {
     }
 
     public ManualPayment manual(long coach, long id) {
-        return jdbc.query("SELECT * FROM coach_finance_payments WHERE coach_id = :coach AND source = 'MANUAL' AND id = :id",
+        return jdbc.query("SELECT * FROM coach_finance_records WHERE coach_id = :coach AND manual_type = 'MANUAL_ENTRY' AND id = :id",
                 Map.of("coach", coach, "id", id), (r, n) -> (ManualPayment) payment(r))
                 .stream().findFirst().orElseThrow(ApiException::notFound);
     }

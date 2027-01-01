@@ -20,6 +20,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.DayOfWeek;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -116,7 +117,7 @@ class CoachFinanceTest {
         finance.create(3, create(83, 8888, UUID.randomUUID()));
         var report = finance.report(1, filter(Source.ALL, null, null, null, null, Granularity.DAY, 50, 2, 50, 1));
         assertThat(report.summary()).isEqualTo(new Measures("7501000","3001000","500000","2501000",
-                "5000000","1000000","800000",6));
+                "5000000","1000000","800000",6,"0","2501000",0,3));
         assertThat(report.payments().page()).isEqualTo(2);
         assertThat(report.payments().totalElements()).isEqualTo(6);
         assertThat(report.byAthlete().totalElements()).isEqualTo(3);
@@ -140,11 +141,78 @@ class CoachFinanceTest {
                     assertThat(p.subscriptionActivationStatus()).isEqualTo("ACTIVATED");
                 });
         assertThat(finance.report(1, filter(Source.VIGO, null, Method.CHECKOUT, Status.SETTLED, SettlementKind.TEST,
-                Granularity.MONTH, 0, 20, 0, 20)).summary()).isEqualTo(new Measures("0","0","0","0","0","1000000","0",1));
+                Granularity.MONTH, 0, 20, 0, 20)).summary()).isEqualTo(new Measures("0","0","0","0","0","1000000","0",1,"0","0",0,0));
         assertThat(finance.report(1, filter(Source.MANUAL, null, Method.CHECKOUT, null, null,
                 Granularity.DAY, 8, 20, 8, 20)).summary()).isEqualTo(Measures.ZERO);
         assertThat(finance.report(1, filter(Source.MANUAL, 81L, null, Status.REVERSED, null,
-                Granularity.DAY, 0, 20, 0, 20)).summary()).isEqualTo(new Measures("0","500000","500000","0","0","0","0",1));
+                Granularity.DAY, 0, 20, 0, 20)).summary()).isEqualTo(new Measures("0","500000","500000","0","0","0","0",1,"0","0",0,1));
+    }
+
+    @Test
+    void assignmentIsAutomaticallyReportedWithoutCreatingOrInventingAReceipt() throws Exception {
+        db.update("INSERT INTO coach_plan_includes(plan_id, include_id) SELECT 42, id FROM plan_include_catalog WHERE code='WORKOUT'");
+        var coach = user("1").roles("COACH");
+        String path = "/api/v1/coaches/me/athletes/82/subscriptions";
+        String body = """
+                {"planId":42,"assessmentRequired":false,"idempotencyKey":"%s","amount":400000,
+                 "basicInfo":{"ageYears":28,"heightCm":178,"weightKg":75},"description":"Assigned plan"}
+                """.formatted(UUID.randomUUID());
+        Instant from = Instant.now().minusSeconds(60);
+        var created = mvc.perform(post(path).with(coach).contentType("application/json").content(body))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long id = com.jayway.jsonpath.JsonPath.<Number>read(created, "$.data.subscription_id").longValue();
+        mvc.perform(post(path).with(coach).contentType("application/json").content(body))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.data.subscription_id").value(id));
+        var filter = new Filter(Source.MANUAL, from, Instant.now().plusSeconds(60), 82L, null, null, null,
+                Granularity.DAY, 0, 20, 0, 20, ManualType.PLAN_ASSIGNMENT, 42L, "UTC", DayOfWeek.MONDAY,
+                false, PaymentSort.AMOUNT_DESC, AthleteSort.MANUAL_ACCOUNTING_DESC);
+        var report = finance.report(1, filter);
+        assertThat(report.summary()).isEqualTo(new Measures("0","0","0","0","0","0","0",1,"400000","400000",1,0));
+        assertThat(report.payments().items()).singleElement().isInstanceOfSatisfying(AssignmentPayment.class, p -> {
+            assertThat(p.id()).isEqualTo(id);
+            assertThat(p.subscriptionId()).isEqualTo(id);
+            assertThat(p.athleteId()).isNull();
+            assertThat(p.plan().title()).isEqualTo("Current title");
+            assertThat(p.paidAt()).isNull();
+            assertThat(p.recordKey()).isEqualTo("PLAN_ASSIGNMENT:" + id);
+        });
+        assertThat(report.byAthlete().items().getFirst().planAssignmentAmount()).isEqualTo("400000");
+        assertThat(finance.chart(1, filter).series()).isEqualTo(report.series());
+        assertThat(db.queryForObject("SELECT count(*) FROM coach_manual_receipts", Long.class)).isZero();
+        assertThatThrownBy(() -> finance.reverse(1, id, new ReverseManual("Not a receipt", UUID.randomUUID())))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status).isEqualTo(404));
+        mvc.perform(patch("/api/v1/coaches/me/subscriptions/" + id).with(coach).contentType("application/json")
+                .content("{\"amount\":450000}")).andExpect(status().isOk());
+        mvc.perform(delete("/api/v1/coaches/me/subscriptions/" + id).with(coach)).andExpect(status().isNoContent());
+        db.update("UPDATE coach_athletes SET user_id=4, linked_at=now(), link_method='EXISTING_ACCOUNT' WHERE id=82");
+        var retained = finance.report(1, filter);
+        assertThat(retained.summary().planAssignmentAmount()).isEqualTo("450000");
+        assertThat(retained.payments().items()).singleElement().isInstanceOfSatisfying(AssignmentPayment.class,
+                p -> assertThat(p.athleteId()).isEqualTo(4L));
+        var other = new Filter(Source.MANUAL, from, Instant.now().plusSeconds(60), null, null, null, null,
+                Granularity.DAY, 0, 20, 0, 20);
+        assertThat(finance.report(3, other).summary()).isEqualTo(Measures.ZERO);
+    }
+
+    @Test
+    void historicalAssignmentsAndManualReceiptWithSameIdRemainDistinct() {
+        db.update("""
+                INSERT INTO plan_subscriptions(id, plan_id, coach_id, roster_athlete_id, assignment_key,
+                    assignment_fingerprint, status, starts_at, ends_at, created_at, updated_at, quote_title,
+                    quote_amount, quote_currency, quote_duration_days)
+                VALUES (901,42,1,82,gen_random_uuid(),'legacy','CANCELLED',now(),now(),?,?, 'Historical',0,'IRR',30)
+                """, java.sql.Timestamp.from(PAID), java.sql.Timestamp.from(PAID));
+        db.queryForObject("SELECT setval(pg_get_serial_sequence('coach_manual_receipts','id'),901,false)", Long.class);
+        var receipt = finance.create(1, create(82, 2000, UUID.randomUUID())).payment();
+        var report = finance.report(1, filter(Source.MANUAL, 82L, null, null, null, Granularity.DAY, 0, 20, 0, 20));
+        assertThat(report.payments().items()).hasSize(2).anyMatch(p -> p instanceof AssignmentPayment a && a.id() == 901)
+                .anyMatch(p -> p instanceof ManualPayment m && m.id() == 901);
+        assertThat(report.summary().planAssignmentCount()).isEqualTo(1);
+        assertThat(report.summary().manualEntryCount()).isEqualTo(1);
+        assertThat(report.summary().totalReceivedAmount()).isEqualTo("2000");
+        finance.reverse(1, receipt.id(), new ReverseManual("Mistake", UUID.randomUUID()));
+        assertThat(finance.report(1, filter(Source.MANUAL, 82L, Method.ASSIGNMENT, Status.ASSIGNED, null,
+                Granularity.DAY, 0, 20, 0, 20)).summary().planAssignmentCount()).isEqualTo(1);
     }
 
     @Test

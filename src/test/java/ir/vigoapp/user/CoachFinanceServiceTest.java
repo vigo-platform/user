@@ -10,6 +10,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.DayOfWeek;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.*;
@@ -24,7 +25,7 @@ class CoachFinanceServiceTest {
         var from = Instant.parse("2025-01-03T10:00:00Z");
         var to = Instant.parse("2025-01-15T10:00:00Z");
         var filter = new Filter(Source.ALL, from, to, null, null, null, null, Granularity.WEEK, 0, 20, 0, 20);
-        var measures = new Measures("10","10","0","10","0","0","0",1);
+        var measures = new Measures("10","10","0","10","0","0","0",1,"0","10",0,1);
         when(repository.summary(1, filter)).thenReturn(measures);
         when(repository.timeline(1, filter)).thenReturn(Map.of(LocalDate.parse("2025-01-04"), measures));
         when(repository.payments(1, filter, 1)).thenReturn(new Page<>(List.of(), 0, 20, 1, 1));
@@ -36,6 +37,23 @@ class CoachFinanceServiceTest {
                 new Bucket(Instant.parse("2025-01-03T20:30:00Z"), Instant.parse("2025-01-10T20:30:00Z"), measures),
                 new Bucket(Instant.parse("2025-01-10T20:30:00Z"), to, Measures.ZERO));
         verify(repository).payments(1, filter, 1);
+    }
+
+    @Test
+    void chartHonorsTimezoneWeekStartAndSparseBuckets() {
+        var from = Instant.parse("2025-01-03T10:00:00Z");
+        var to = Instant.parse("2025-01-16T10:00:00Z");
+        var filter = new Filter(Source.MANUAL, from, to, null, null, null, null, Granularity.WEEK, 0, 20, 0, 20,
+                ManualType.PLAN_ASSIGNMENT, null, "UTC", DayOfWeek.MONDAY, false, PaymentSort.NEWEST, AthleteSort.RECEIVED_DESC);
+        var assignment = new Measures("0","0","0","0","0","0","0",1,"50","50",1,0);
+        when(repository.supportsTimezone("UTC")).thenReturn(true);
+        when(repository.timeline(1, filter)).thenReturn(Map.of(LocalDate.parse("2025-01-06"), assignment));
+        var chart = finance.chart(1, filter);
+        assertThat(chart.series().buckets()).containsExactly(new Bucket(
+                Instant.parse("2025-01-06T00:00:00Z"), Instant.parse("2025-01-13T00:00:00Z"), assignment));
+        verify(repository, never()).summary(anyLong(), any());
+        verify(repository, never()).payments(anyLong(), any(), anyLong());
+        verify(repository, never()).athletes(anyLong(), any());
     }
 
     @Test
@@ -83,6 +101,17 @@ class CoachFinanceServiceTest {
         var different = new CreateManual(81L, BigDecimal.ONE, "IRR", Method.CASH, paid, " note ", request.idempotencyKey());
         assertThatThrownBy(() -> finance.create(1, different)).isInstanceOfSatisfying(ApiException.class,
                 e -> assertThat(e.code).isEqualTo("IDEMPOTENCY_CONFLICT"));
+    }
+
+    @Test
+    void cannotCreateAssignmentOrCheckoutThroughManualReceiptEndpoint() {
+        for (Method method : List.of(Method.ASSIGNMENT, Method.CHECKOUT)) {
+            var request = new CreateManual(81L, BigDecimal.TEN, "IRR", method,
+                    Instant.parse("2025-01-01T00:00:00Z"), null, UUID.randomUUID());
+            assertThatThrownBy(() -> finance.create(1, request)).isInstanceOfSatisfying(ApiException.class,
+                    e -> assertThat(e.status).isEqualTo(400));
+        }
+        verifyNoInteractions(repository);
     }
 
     @Test

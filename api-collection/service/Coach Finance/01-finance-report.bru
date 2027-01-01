@@ -30,18 +30,30 @@ tests {
     expect(data.currency).to.equal("IRR");
     expect(data.series.timezone).to.equal("Asia/Tehran");
     expect(data.summary.count).to.equal(data.payments.totalElements);
-    const amounts = ["totalReceivedAmount", "manualGrossAmount", "manualReversedAmount", "manualNetAmount", "vigoRealAmount", "vigoTestAmount", "vigoUnknownAmount"];
+    const amounts = ["totalReceivedAmount", "manualGrossAmount", "manualReversedAmount", "manualNetAmount", "vigoRealAmount", "vigoTestAmount", "vigoUnknownAmount", "planAssignmentAmount", "manualAccountingAmount"];
     for (const key of amounts) {
       expect(data.summary[key]).to.match(/^\d+$/);
       expect(data.series.buckets.reduce((sum, b) => sum + BigInt(b[key]), 0n).toString()).to.equal(data.summary[key]);
     }
     expect((BigInt(data.summary.manualNetAmount) + BigInt(data.summary.vigoRealAmount)).toString()).to.equal(data.summary.totalReceivedAmount);
+    expect((BigInt(data.summary.manualNetAmount) + BigInt(data.summary.planAssignmentAmount)).toString()).to.equal(data.summary.manualAccountingAmount);
+    for (const row of data.payments.items) {
+      expect(row.recordKey).to.be.a("string");
+      expect(row.occurredAt).to.be.a("string");
+      if (row.source === "MANUAL") expect(row.manualType).to.be.oneOf(["MANUAL_ENTRY", "PLAN_ASSIGNMENT"]);
+      if (row.manualType === "PLAN_ASSIGNMENT") {
+        expect(row.status).to.equal("ASSIGNED");
+        expect(row.paidAt).to.equal(null);
+        expect(row.subscriptionId).to.be.a("number");
+      }
+    }
   });
 }
 
 docs {
   COACH only. Default example reports the last seven days. The report supports ALL,
-  VIGO and MANUAL sources, optional coachAthleteId, method, status, settlementKind,
-  and DAY/WEEK/MONTH granularity. from/to are required ISO-8601 instants; to is
-  exclusive. All sections share the same filters; pagination is independent.
+  VIGO and MANUAL sources, optional manualType (MANUAL_ENTRY or PLAN_ASSIGNMENT),
+  planId, coachAthleteId, method, status, settlementKind, granularity (DAY/WEEK/MONTH/QUARTER),
+  timezone, weekStartsOn, includeEmpty, paymentSort and athleteSort. from/to are
+  required ISO-8601 instants; to is exclusive. All sections share the same filters.
 }

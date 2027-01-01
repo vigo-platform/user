@@ -1,0 +1,45 @@
+meta {
+  name: 04 Finance chart series
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{base_url}}/api/v1/coaches/me/finance/payments/series?source=MANUAL&manualType=PLAN_ASSIGNMENT&from={{finance_from}}&to={{finance_to}}&granularity=WEEK&timezone=UTC&weekStartsOn=MONDAY&includeEmpty=false
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{process.env.USER_BEARER_TOKEN}}
+}
+
+script:pre-request {
+  const end = new Date();
+  bru.setVar("finance_from", new Date(end.getTime() - 90 * 86400000).toISOString());
+  bru.setVar("finance_to", end.toISOString());
+}
+
+tests {
+  test("Chart-only assignment series respects display options", function () {
+    expect(res.getStatus()).to.equal(200);
+    const { data } = res.getBody();
+    expect(data.currency).to.equal("IRR");
+    expect(data.series.timezone).to.equal("UTC");
+    expect(data.series.granularity).to.equal("WEEK");
+    expect(data.series.weekStartsOn).to.equal("MONDAY");
+    expect(data.series.includeEmpty).to.equal(false);
+    expect(data).not.to.have.property("payments");
+    for (const bucket of data.series.buckets) {
+      expect(bucket.count).to.be.greaterThan(0);
+      expect(bucket.totalReceivedAmount).to.equal("0");
+      expect(bucket.planAssignmentCount).to.equal(bucket.count);
+      expect(bucket.manualAccountingAmount).to.equal(bucket.planAssignmentAmount);
+    }
+  });
+}
+
+docs {
+  Same filters as the unified report, without payment or athlete pagination.
+  Set source=ALL and omit manualType to show all financial streams.
+}
